@@ -287,6 +287,28 @@ object IslandFormatter {
         }
     }
 
+    /**
+     * Shade/lockscreen title tuned for OEM ROMs (like OriginOS 6) whose ProgressStyle card hides
+     * the system Chronometer text: shows live seconds in preview / final minute, and clean minute
+     * granularity for longer sessions to stay within notification update rate budgets.
+     */
+    fun notificationTitle(payload: LiveIslandPayload): String {
+        val cleanSubject = payload.subject.ifBlank { "专注学习" }
+        return when {
+            payload.isPreview -> "${shortCriticalText(payload)} · 专注预览"
+            payload.isPaused -> "已暂停 · ${cleanSubject.take(6)} ${payload.clockText}"
+            payload.isPomodoro && payload.remainingSeconds <= 60 ->
+                "${payload.clockText} · ${cleanSubject.take(6)}"
+            payload.isPomodoro -> {
+                val mins = max(1, (payload.remainingSeconds + 59) / 60)
+                "剩余 ${mins} 分钟 · ${cleanSubject.take(6)}"
+            }
+            payload.liveElapsedSeconds >= 60 ->
+                "已专注 ${payload.liveElapsedSeconds / 60} 分钟 · ${cleanSubject.take(6)}"
+            else -> "专注中 · ${cleanSubject.take(6)}"
+        }
+    }
+
     fun contentText(payload: LiveIslandPayload): String {
         return when {
             payload.isPreview -> "切到桌面体验悬浮胶囊 · 点击此处结束"

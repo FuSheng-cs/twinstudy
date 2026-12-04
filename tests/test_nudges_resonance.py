@@ -74,6 +74,87 @@ def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
                       "next_level_points": 300, "rewards": [fulfilled]}
 
 
+def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
+    a, b = pair()
+    stranger, _ = pair()
+    solo = register()
+    reward = api("POST", "/rewards", a, {
+        "title": "周末奶茶",
+        "description": "  任意口味  ",
+        "cost_points": 80,
+    }, 201)["reward"]
+    assert reward["description"] == "任意口味"
+    path = "/rewards/" + reward["id"]
+
+    # Both partners in the couple can edit an available voucher; stranger and solo cannot.
+    api("PATCH", path, stranger, {"title": "越权修改"}, 403)
+    api("PATCH", path, solo, {"title": "未配对"}, 403)
+    api("PATCH", "/rewards/missing", a, {"title": "不存在"}, 404)
+    for bad in ({"title": ""}, {"title": None}, {"cost_points": 9}, {"cost_points": 5001},
+                {"description": "长" * 121}, {"status": "fulfilled"}):
+        api("PATCH", path, a, bad, 422)
+
+    edited = api("PATCH", path, b, {
+        "title": "  周末热奶茶  ",
+        "description": "  去冰七分糖  ",
+        "cost_points": 10,
+    })["reward"]
+    assert edited["title"] == "周末热奶茶"
+    assert edited["description"] == "去冰七分糖"
+    assert edited["cost_points"] == 10
+    # Partial patch keeps untouched fields.
+    partial = api("PATCH", path, a, {"cost_points": 10})["reward"]
+    assert partial["title"] == "周末热奶茶" and partial["description"] == "去冰七分糖"
+
+    # Deleting an available reward succeeds for either partner; stranger/solo forbidden.
+    disposable = api("POST", "/rewards", a, {"title": "草稿券", "cost_points": 20}, 201)["reward"]
+    api("DELETE", "/rewards/" + disposable["id"], stranger, status=403)
+    api("DELETE", "/rewards/" + disposable["id"], solo, status=403)
+    api("DELETE", "/rewards/missing", a, status=404)
+    assert api("DELETE", "/rewards/" + disposable["id"], b) == {"ok": True}
+    assert [r["id"] for r in api("GET", "/rewards", a)["rewards"]] == [reward["id"]]
+
+    # Earn 10 points, redeem -> cannot edit or delete while redeemed.
+    task = plan(a)
+    api("POST", "/plans/" + task["id"] + "/toggle", a)
+    api("POST", path + "/redeem", b)
+    api("PATCH", path, a, {"title": "已兑换不可改"}, 409)
+    api("DELETE", path, a, status=409)
+    api("DELETE", path, b, status=409)
+
+    # Once fulfilled, still cannot edit, but history record can be cleaned up without altering growth.
+    api("POST", path + "/fulfill", a)
+    api("PATCH", path, a, {"title": "已兑现不可改"}, 409)
+    assert api("DELETE", path, b) == {"ok": True}
+    after = api("GET", "/rewards", a)
+    assert after["rewards"] == [] and after["starlight_points"] == 0
+
+    # After unbinding, former members can no longer edit or delete rewards from the old couple.
+    leftover = api("POST", "/rewards", a, {"title": "解绑测试", "cost_points": 50}, 201)["reward"]
+    api("POST", "/couple/unbind", a)
+    api("PATCH", "/rewards/" + leftover["id"], a, {"title": "无权"}, 403)
+    api("DELETE", "/rewards/" + leftover["id"], b, status=403)
+
+
+def test_initialize_migrates_legacy_couples_table(tmp_path, monkeypatch):
+    legacy = tmp_path / "legacy.db"
+    monkeypatch.setattr(config, "TWINSTUDY_DB", legacy)
+    with closing(sqlite3.connect(legacy)) as conn:
+        conn.execute(
+            """CREATE TABLE couples (
+                id TEXT PRIMARY KEY, created_at REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                starlight_points INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+        conn.execute("INSERT INTO couples VALUES ('c1', 1000.0, 'active', 237)")
+        conn.commit()
+    db.initialize()
+    with db.connect() as conn:
+        row = conn.execute("SELECT starlight_points, total_starlight_earned FROM couples WHERE id='c1'").fetchone()
+        assert (row["starlight_points"], row["total_starlight_earned"]) == (237, 237)
+
+
 def test_tree_thresholds(api, pair):
     a, _ = pair()
     thresholds = [(0,"嫩芽萌动"), (100,"晨露小苗"), (300,"向阳枝桠"), (650,"繁花初绽"),

@@ -13,7 +13,7 @@ object TwinConstants {
     val PLAN_CATEGORIES = listOf("专业课", "英语", "刷题", "阅读", "论文", "其他")
     val FOCUS_SUBJECT_PRESETS = listOf("高数", "英语", "专业课", "刷题", "阅读")
     val POMODORO_PRESETS = listOf(25, 45, 60)
-    val PLAN_TARGET_PRESETS = listOf(25, 45, 60, 90)
+    val PLAN_TARGET_PRESETS = listOf(15, 25, 45, 60, 90, 120)
     val NUDGE_PRESETS = listOf(
         "start_focus" to "该开启第一轮专注啦 ✨",
         "join_room" to "一起进25分钟自习室吧 📚",
@@ -440,8 +440,37 @@ data class MeResponse(
 enum class PlanFilter(val label: String) {
     ALL("全部"),
     SHARED("共同约定"),
-    MINE("我的计划"),
-    PARTNER("Ta 的计划")
+    MINE("我的"),
+    PARTNER("Ta 的")
+}
+
+enum class RewardFilter(val label: String) {
+    ALL("全部"),
+    AVAILABLE("可兑换"),
+    REDEEMED("待兑现"),
+    FULFILLED("已兑现")
+}
+
+object RewardCatalog {
+    private fun statusRank(reward: RewardCoupon): Int = when {
+        reward.isRedeemed -> 0
+        reward.isAvailable -> 1
+        else -> 2
+    }
+
+    fun filterAndSort(rewards: List<RewardCoupon>, filter: RewardFilter): List<RewardCoupon> {
+        val filtered = when (filter) {
+            RewardFilter.ALL -> rewards
+            RewardFilter.AVAILABLE -> rewards.filter { it.isAvailable }
+            RewardFilter.REDEEMED -> rewards.filter { it.isRedeemed }
+            RewardFilter.FULFILLED -> rewards.filter { it.isFulfilled }
+        }
+        return filtered.sortedWith(
+            compareBy<RewardCoupon> { statusRank(it) }
+                .thenByDescending { it.createdAt }
+                .thenBy { it.id }
+        )
+    }
 }
 
 object PlanFiltering {

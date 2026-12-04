@@ -15,7 +15,13 @@ import top.tiantaishiju.twinstudy.data.PlanFilter
 import top.tiantaishiju.twinstudy.data.PlanFiltering
 import top.tiantaishiju.twinstudy.data.PlanTask
 import top.tiantaishiju.twinstudy.data.PlansResponse
+import top.tiantaishiju.twinstudy.data.RewardCatalog
+import top.tiantaishiju.twinstudy.data.RewardCoupon
+import top.tiantaishiju.twinstudy.data.RewardFilter
 import top.tiantaishiju.twinstudy.data.UrlSanitizer
+import top.tiantaishiju.twinstudy.ui.components.formatFriendlyEpoch
+import java.time.LocalDate
+import java.time.ZoneId
 
 class StudyStateTest {
 
@@ -136,5 +142,32 @@ class StudyStateTest {
         assertTrue(failedState.focusError!!.contains("重试"))
         assertFalse(AppStateReducer.shouldTriggerAutoFinish(failedState, 1500, inFlightSessionId = null))
         assertFalse(AppStateReducer.shouldTriggerAutoFinish(failedState, 1500, inFlightSessionId = "f_pomo"))
+    }
+
+    @Test
+    fun rewardCatalogPrioritizesRedeemedThenAvailableThenFulfilled() {
+        val fulfilled = RewardCoupon("r_f", "c", "u1", "A", "电影", "", 150, "fulfilled", "u2", "B", 200.0, 210.0, 300.0)
+        val availOld = RewardCoupon("r_a1", "c", "u1", "A", "奶茶", "", 80, "available", null, null, null, null, 100.0)
+        val availNew = RewardCoupon("r_a2", "c", "u2", "B", "散步", "", 50, "available", null, null, null, null, 400.0)
+        val redeemed = RewardCoupon("r_r", "c", "u1", "A", "请吃饭", "", 500, "redeemed", "u2", "B", 250.0, null, 150.0)
+
+        val all = RewardCatalog.filterAndSort(listOf(fulfilled, availOld, availNew, redeemed), RewardFilter.ALL)
+        assertEquals(listOf("r_r", "r_a2", "r_a1", "r_f"), all.map { it.id })
+        assertEquals(listOf("r_a2", "r_a1"), RewardCatalog.filterAndSort(all, RewardFilter.AVAILABLE).map { it.id })
+        assertEquals(listOf("r_r"), RewardCatalog.filterAndSort(all, RewardFilter.REDEEMED).map { it.id })
+        assertEquals(listOf("r_f"), RewardCatalog.filterAndSort(all, RewardFilter.FULFILLED).map { it.id })
+    }
+
+    @Test
+    fun friendlyEpochFormatsTodayYesterdayAndOlderDates() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.of(2026, 12, 5)
+        val todayTs = today.atTime(9, 15).atZone(zone).toEpochSecond().toDouble()
+        val yesterdayTs = today.minusDays(1).atTime(22, 40).atZone(zone).toEpochSecond().toDouble()
+        val olderTs = today.minusDays(3).atTime(8, 5).atZone(zone).toEpochSecond().toDouble()
+
+        assertEquals("09:15", formatFriendlyEpoch(todayTs, today))
+        assertEquals("昨天 22:40", formatFriendlyEpoch(yesterdayTs, today))
+        assertEquals("12-02 08:05", formatFriendlyEpoch(olderTs, today))
     }
 }

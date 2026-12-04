@@ -585,6 +585,28 @@ class StudyRepository(context: Context) {
         }
     }
 
+    suspend fun updatePlan(
+        planId: String,
+        title: String,
+        category: String,
+        targetMinutes: Int,
+        note: String
+    ): Result<Unit> {
+        if (_uiState.value.isSavingPlan) return Result.failure(IllegalStateException("计划保存中"))
+        _uiState.update { it.copy(isSavingPlan = true) }
+        return try {
+            api.updatePlan(planId, title, category, targetMinutes, note)
+            _uiState.update { it.copy(snackbarMessage = "已更新计划「$title」") }
+            refreshOverviewAndPlans(showSpinner = false)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            _uiState.update { it.copy(snackbarMessage = e.message ?: "更新计划失败") }
+            Result.failure(e)
+        } finally {
+            _uiState.update { it.copy(isSavingPlan = false) }
+        }
+    }
+
     suspend fun togglePlan(task: PlanTask) {
         try {
             val (_, _) = api.togglePlan(task.id, !task.myCompleted)
@@ -809,12 +831,72 @@ class StudyRepository(context: Context) {
         }
     }
 
+    suspend fun updateReward(
+        rewardId: String,
+        title: String,
+        description: String,
+        costPoints: Int
+    ): Result<Unit> {
+        _uiState.update { it.copy(isInteractBusy = true) }
+        return try {
+            api.updateReward(rewardId, title, description, costPoints)
+            _uiState.update {
+                it.copy(isInteractBusy = false, snackbarMessage = "已更新约定「$title」")
+            }
+            refreshNudgesAndRewards()
+            Result.success(Unit)
+        } catch (e: ApiException) {
+            val message = if (isUnsupportedRewardMutation(e)) {
+                "当前服务端暂不支持修改约定券，请升级服务端至 v1.3.0"
+            } else {
+                e.message
+            }
+            _uiState.update { it.copy(isInteractBusy = false, snackbarMessage = message) }
+            Result.failure(e)
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "修改约定失败")
+            }
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteReward(reward: RewardCoupon): Result<Unit> {
+        _uiState.update { it.copy(isInteractBusy = true) }
+        return try {
+            api.deleteReward(reward.id)
+            _uiState.update {
+                it.copy(isInteractBusy = false, snackbarMessage = "已删除约定「${reward.title}」")
+            }
+            refreshNudgesAndRewards()
+            refreshOverviewAndPlans(showSpinner = false)
+            Result.success(Unit)
+        } catch (e: ApiException) {
+            val message = if (isUnsupportedRewardMutation(e)) {
+                "当前服务端暂不支持删除约定券，请升级服务端至 v1.3.0"
+            } else {
+                e.message
+            }
+            _uiState.update { it.copy(isInteractBusy = false, snackbarMessage = message) }
+            Result.failure(e)
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "删除约定失败")
+            }
+            Result.failure(e)
+        }
+    }
+
+    private fun isUnsupportedRewardMutation(e: ApiException): Boolean {
+        return e.statusCode == 405 || (e.statusCode == 404 && e.message.contains("接口不存在"))
+    }
+
     suspend fun redeemReward(reward: RewardCoupon) {
         _uiState.update { it.copy(isInteractBusy = true) }
         try {
             api.redeemReward(reward.id)
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "兑换成功！「${reward.title}」待兑现 🎉")
+                it.copy(isInteractBusy = false, snackbarMessage = "已收下约定「${reward.title}」，快和 Ta 一起兑现吧 🎉")
             }
             refreshNudgesAndRewards()
             refreshOverviewAndPlans(showSpinner = false)
@@ -833,6 +915,7 @@ class StudyRepository(context: Context) {
                 it.copy(isInteractBusy = false, snackbarMessage = "约定已兑现，太棒了 💛")
             }
             refreshNudgesAndRewards()
+            refreshOverviewAndPlans(showSpinner = false)
         } catch (e: Exception) {
             _uiState.update {
                 it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "更新状态失败")

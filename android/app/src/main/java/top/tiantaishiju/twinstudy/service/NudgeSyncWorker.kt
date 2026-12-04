@@ -64,6 +64,7 @@ class NudgeSyncWorker(
 
         val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_TAB, "interact")
         }
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,

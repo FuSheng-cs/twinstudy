@@ -28,9 +28,9 @@ data class CameraDock(val xOffset: Int, val top: Int, val height: Int, val gap: 
             // Some ROMs extend the exclusion rectangle to y=0 above a circular camera.
             val physicalHeight = min(holeHeight, holeWidth)
             val centreY = bottom - physicalHeight / 2
-            val height = maxOf(dp(28), physicalHeight + dp(4))
-            val gap = holeWidth + dp(2)
-            val clockLane = dp(if (wide) 37 else 34)
+            val height = maxOf(dp(25), (physicalHeight * 0.92f).roundToInt())
+            val gap = holeWidth
+            val clockLane = dp(if (wide) 35 else 32)
             val dotLane = dp(7)
             val offset = centre - screenWidth / 2 + (dotLane - clockLane) / 2
             if (centre - gap / 2 - clockLane < 0 || centre + gap / 2 + dotLane > screenWidth) return null

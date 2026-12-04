@@ -104,6 +104,16 @@ class IslandPlatformTest {
         assertTrue(IslandFormatter.contentTitle(previewPayload).contains("00:15"))
         assertTrue(IslandFormatter.contentTitle(previewPayload).contains("高数冲刺"))
         assertEquals("高数冲刺·预览", IslandFormatter.collapsedLabel(previewPayload))
+        assertEquals("00:15 · 专注预览", IslandFormatter.notificationTitle(previewPayload))
+        assertEquals("剩余 13 分钟 · 专业课", IslandFormatter.notificationTitle(pomo))
+        assertEquals(
+            "00:45 · 专业课",
+            IslandFormatter.notificationTitle(pomo.copy(plannedMinutes = 1, liveElapsedSeconds = 15))
+        )
+        assertEquals(
+            "已暂停 · 专业课 12:30",
+            IslandFormatter.notificationTitle(pomo.copy(status = "paused"))
+        )
 
         val free = LiveIslandPayload(
             sessionId = "f1",
@@ -121,15 +131,16 @@ class IslandPlatformTest {
     fun centredCameraReservesBothTextLanes() {
         val x100 = CameraDock.calculate(1260, 3.5f, 585, 0, 675, 120)!!
         val left = 630 + x100.xOffset - x100.width / 2
-        assertEquals(630, left + x100.clockLane + x100.gap / 2)
-        assertTrue(x100.top in 1..29)
-        assertTrue(x100.top + x100.height >= 120)
-        assertTrue(x100.gap > 90)
+        assertTrue(kotlin.math.abs(left + x100.clockLane + x100.gap / 2 - 630) <= 1)
+        assertTrue(x100.top in 1..38)
+        assertTrue(x100.top + x100.height in 112..126)
+        assertTrue(x100.gap >= 90)
         assertTrue(x100.clockLane > x100.dotLane)
+        assertTrue(x100.dotLane in (6 * 3.5f).toInt()..(8 * 3.5f).toInt())
         assertEquals(null, CameraDock.calculate(1080, 3f, 0, 0, 0, 0))
         assertEquals(null, CameraDock.calculate(1080, 3f, 12, 10, 85, 80))
         val wide = CameraDock.calculate(1080, 3f, 448, 22, 652, 92, wide = true)!!
-        assertTrue(wide.gap > 204)
+        assertTrue(wide.gap >= 204)
         val gapCentre = 540 + wide.xOffset - wide.width / 2 + wide.clockLane + wide.gap / 2
         assertTrue(kotlin.math.abs(gapCentre - 550) <= 1)
     }

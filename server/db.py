@@ -112,6 +112,12 @@ def connect():
 def initialize():
     with connect() as conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(couples)")}
+        if "total_starlight_earned" not in columns:
+            conn.execute(
+                "ALTER TABLE couples ADD COLUMN total_starlight_earned INTEGER NOT NULL DEFAULT 0"
+            )
+            conn.execute("UPDATE couples SET total_starlight_earned=starlight_points")
 
 
 def connection(request: Request):

@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field, StringConstraints
 
 from . import db
-from .auth import Conn, Me, Model
+from .auth import Conn, Me, Model, Patch
 
 router = APIRouter(prefix="/api/v1")
 NUDGE = """SELECT n.*,u.display_name AS sender_name,u.avatar_emoji AS sender_avatar
@@ -23,10 +23,21 @@ class Ack(Model):
     reply: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] = ""
 
 
+RewardTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+RewardDescription = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
+RewardCost = Annotated[int, Field(ge=10, le=5000)]
+
+
 class NewReward(Model):
-    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
-    description: str = Field(default="", max_length=120)
-    cost_points: int = Field(ge=10, le=5000)
+    title: RewardTitle
+    description: RewardDescription = ""
+    cost_points: RewardCost
+
+
+class RewardPatch(Patch):
+    title: RewardTitle | None = None
+    description: RewardDescription | None = None
+    cost_points: RewardCost | None = None
 
 
 def require_pair(me):
@@ -119,6 +130,37 @@ def create_reward(data: NewReward, conn: Conn, me: Me):
         (rid, me["couple_id"], me["id"], data.title, data.description, data.cost_points, db.now()),
     )
     return {"reward": reward_row(conn, me, rid)}
+
+
+@router.patch("/rewards/{reward_id}")
+def edit_reward(reward_id: str, data: RewardPatch, conn: Conn, me: Me):
+    reward = reward_row(conn, me, reward_id)
+    if reward["status"] != "available":
+        raise HTTPException(409, "只能修改尚未兑换的约定券")
+    changes = data.model_dump(exclude_unset=True)
+    if changes:
+        columns = ", ".join(f"{key}=?" for key in changes)
+        changed = conn.execute(
+            f"UPDATE rewards SET {columns} WHERE id=? AND status='available'",
+            (*changes.values(), reward_id),
+        )
+        if changed.rowcount == 0:
+            raise HTTPException(409, "只能修改尚未兑换的约定券")
+    return {"reward": reward_row(conn, me, reward_id)}
+
+
+@router.delete("/rewards/{reward_id}")
+def delete_reward(reward_id: str, conn: Conn, me: Me):
+    reward = reward_row(conn, me, reward_id)
+    if reward["status"] == "redeemed":
+        raise HTTPException(409, "待兑现的约定券请先标记已兑现")
+    changed = conn.execute(
+        "DELETE FROM rewards WHERE id=? AND status IN ('available','fulfilled')",
+        (reward_id,),
+    )
+    if changed.rowcount == 0:
+        raise HTTPException(409, "待兑现的约定券请先标记已兑现")
+    return {"ok": True}
 
 
 @router.post("/rewards/{reward_id}/redeem")

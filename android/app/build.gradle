@@ -11,8 +11,8 @@ android {
         applicationId 'top.tiantaishiju.twinstudy'
         minSdk 26
         targetSdk 36
-        versionCode 5
-        versionName '1.2.2'
+        versionCode 6
+        versionName '1.3.0'
         // Set only to the scene issued for this application by vivo after onboarding.
         def scene = providers.gradleProperty('twinStudyVivoScene').getOrElse('')
         if (!(scene ==~ /[A-Za-z0-9_]{0,64}/)) throw new GradleException('Invalid vivo scene identifier')

@@ -122,8 +122,19 @@ internal fun AppUpdateDialog(onDismiss: () -> Unit) {
                         actionError = null
                         when {
                             downloadStatus == UpdateDownloadStatus.READY -> {
-                                if (!openExternal(context, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))) {
-                                    actionError = "请在文件管理的「下载」文件夹打开 ${apk.fileName}。"
+                                scope.launch {
+                                    val uri = downloads.installUri(apk)
+                                    val installIntent = uri?.let {
+                                        Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(it, "application/vnd.android.package-archive")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                    }
+                                    val opened = (installIntent != null && openExternal(context, installIntent)) ||
+                                        openExternal(context, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                                    if (!opened) {
+                                        actionError = "请在文件管理的「下载」文件夹打开 ${apk.fileName}。"
+                                    }
                                 }
                             }
                             !downloads.supported -> {
@@ -146,7 +157,7 @@ internal fun AppUpdateDialog(onDismiss: () -> Unit) {
                     }
                 ) {
                     Text(when (downloadStatus) {
-                        UpdateDownloadStatus.READY -> "查看下载"
+                        UpdateDownloadStatus.READY -> "立即安装"
                         UpdateDownloadStatus.FAILED -> "重试下载"
                         UpdateDownloadStatus.DOWNLOADING -> "下载中"
                         UpdateDownloadStatus.NOT_STARTED -> "下载 APK"

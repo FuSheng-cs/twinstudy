@@ -106,6 +106,7 @@ fun ProfileSettingsScreen(
         mutableStateOf((meProfile?.dailyTargetMinutes ?: 120).toString())
     }
     var isSavingProfile by remember { mutableStateOf(false) }
+    var isEditingProfile by rememberSaveable { mutableStateOf(false) }
 
     var showUnbindDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -167,10 +168,20 @@ fun ProfileSettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Profile editor card
+            // Profile summary & collapsible editor card
             item(key = "profile_editor") {
-                TwinCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                val parsedTarget = dailyTargetText.toIntOrNull()
+                val hasUnsavedChanges = meProfile == null ||
+                    displayName.trim() != meProfile.displayName ||
+                    selectedAvatar != meProfile.avatarEmoji ||
+                    studyGoal.trim() != meProfile.studyGoal ||
+                    parsedTarget != meProfile.dailyTargetMinutes
+
+                TwinCard(modifier = Modifier.animateContentSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(54.dp)
@@ -195,86 +206,106 @@ fun ProfileSettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "每日目标 ${meProfile?.dailyTargetMinutes ?: (parsedTarget ?: 60)} 分钟",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = TwinColors.SagePrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        TextButton(onClick = { isEditingProfile = !isEditingProfile }) {
+                            Text(if (isEditingProfile) "收起" else "编辑资料")
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(text = "更换头像伙伴", style = MaterialTheme.typography.labelMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TwinConstants.AVATAR_EMOJIS.forEach { emoji ->
-                            val picked = emoji == selectedAvatar
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(if (picked) TwinColors.SageContainer else TwinColors.SurfaceMuted)
-                                    .border(
-                                        width = if (picked) 2.dp else 1.dp,
-                                        color = if (picked) TwinColors.SagePrimary else TwinColors.BorderSubtle,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { selectedAvatar = emoji },
-                                contentAlignment = Alignment.Center
+                    AnimatedVisibility(visible = isEditingProfile) {
+                        Column {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(text = "更换头像伙伴", style = MaterialTheme.typography.labelMedium)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(text = emoji, fontSize = 18.sp)
+                                TwinConstants.AVATAR_EMOJIS.forEach { emoji ->
+                                    val picked = emoji == selectedAvatar
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(if (picked) TwinColors.SageContainer else TwinColors.SurfaceMuted)
+                                            .border(
+                                                width = if (picked) 2.dp else 1.dp,
+                                                color = if (picked) TwinColors.SagePrimary else TwinColors.BorderSubtle,
+                                                shape = CircleShape
+                                            )
+                                            .clickable { selectedAvatar = emoji },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(text = emoji, fontSize = 18.sp)
+                                    }
+                                }
                             }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = displayName,
+                                onValueChange = { if (it.length <= 24) displayName = it },
+                                label = { Text("昵称") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = studyGoal,
+                                onValueChange = { if (it.length <= 60) studyGoal = it },
+                                label = { Text("近期目标") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = dailyTargetText,
+                                onValueChange = { dailyTargetText = it.filter { c -> c.isDigit() }.take(4) },
+                                label = { Text("每日专注目标（分钟）") },
+                                isError = parsedTarget !in 1..1440,
+                                supportingText = { Text("1–1440 分钟") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            TwinPrimaryButton(
+                                text = when {
+                                    isSavingProfile -> "保存中…"
+                                    !hasUnsavedChanges -> "资料已是最新"
+                                    else -> "保存个人资料"
+                                },
+                                enabled = !isSavingProfile && hasUnsavedChanges &&
+                                    displayName.trim().isNotEmpty() && parsedTarget in 1..1440,
+                                onClick = {
+                                    val targetMins = parsedTarget ?: return@TwinPrimaryButton
+                                    dailyTargetText = targetMins.toString()
+                                    scope.launch {
+                                        isSavingProfile = true
+                                        val res = repository.updateProfile(
+                                            displayName = displayName.trim(),
+                                            avatarEmoji = selectedAvatar,
+                                            studyGoal = studyGoal.trim(),
+                                            dailyTargetMinutes = targetMins
+                                        )
+                                        isSavingProfile = false
+                                        if (res.isSuccess) isEditingProfile = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = displayName,
-                        onValueChange = { if (it.length <= 24) displayName = it },
-                        label = { Text("昵称") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = studyGoal,
-                        onValueChange = { if (it.length <= 60) studyGoal = it },
-                        label = { Text("近期目标") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = dailyTargetText,
-                        onValueChange = { dailyTargetText = it.filter { c -> c.isDigit() }.take(4) },
-                        label = { Text("每日专注目标（分钟）") },
-                        isError = dailyTargetText.toIntOrNull() !in 1..1440,
-                        supportingText = { Text("1–1440 分钟") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    TwinPrimaryButton(
-                        text = if (isSavingProfile) "保存中…" else "保存个人资料",
-                        enabled = !isSavingProfile && displayName.trim().isNotEmpty() && dailyTargetText.toIntOrNull() in 1..1440,
-                        onClick = {
-                            val targetMins = dailyTargetText.toIntOrNull() ?: return@TwinPrimaryButton
-                            dailyTargetText = targetMins.toString()
-                            scope.launch {
-                                isSavingProfile = true
-                                repository.updateProfile(
-                                    displayName = displayName.trim(),
-                                    avatarEmoji = selectedAvatar,
-                                    studyGoal = studyGoal.trim(),
-                                    dailyTargetMinutes = targetMins
-                                )
-                                isSavingProfile = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
 
@@ -458,7 +489,7 @@ fun ProfileSettingsScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "倒计时在开孔左侧，状态点在右侧。点胶囊下缘展开控制。",
+                                        text = "贴合前摄挖孔显示倒计时与同频状态点，点击胶囊下缘 Q 弹展开控制。",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -555,6 +586,9 @@ fun ProfileSettingsScreen(
                                     if (islandDiagnostics.isPreviewActive) {
                                         repository.stopIslandPreview()
                                     } else {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
                                         repository.startIslandPreview()
                                     }
                                 },
@@ -748,6 +782,26 @@ fun ProfileSettingsScreen(
                     onClick = { showLogoutDialog = true },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            // Subtle version footer
+            item(key = "version_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "双影共学 TwinStudy · v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = TwinColors.InkSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showUpdateDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }

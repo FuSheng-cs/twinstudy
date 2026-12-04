@@ -138,7 +138,7 @@ object LiveIslandNotificationBuilder {
 
             val builder = Notification.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_notification_leaf)
-                .setContentTitle(if (payload.isPreview) "专注预览" else payload.subject)
+                .setContentTitle(IslandFormatter.notificationTitle(payload))
                 .setContentText(IslandFormatter.contentText(payload))
                 .setSubText(IslandFormatter.subText(payload))
                 .setOngoing(true)
@@ -151,7 +151,7 @@ object LiveIslandNotificationBuilder {
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentIntent(openAppIntent)
                 .setStyle(progressStyle)
-                .setShortCriticalText(if (payload.isPaused) "暂停" else null)
+                .setShortCriticalText(IslandFormatter.shortCriticalText(payload))
                 .addExtras(extras)
 
             if (payload.isRunning) {
@@ -234,7 +234,7 @@ object LiveIslandNotificationBuilder {
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_leaf)
-            .setContentTitle(if (payload.isPreview) "专注预览" else payload.subject)
+            .setContentTitle(IslandFormatter.notificationTitle(payload))
             .setContentText(IslandFormatter.contentText(payload))
             .setSubText(IslandFormatter.subText(payload))
             .setOngoing(true)

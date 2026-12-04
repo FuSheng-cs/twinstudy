@@ -151,6 +151,22 @@ class ApiClient(
         return PlanTask.fromJson(res.optJSONObject("task") ?: res)
     }
 
+    suspend fun updatePlan(
+        planId: String,
+        title: String,
+        category: String,
+        targetMinutes: Int,
+        note: String
+    ): PlanTask {
+        val payload = JSONObject()
+            .put("title", title.trim())
+            .put("category", category)
+            .put("target_minutes", targetMinutes)
+            .put("note", note.trim())
+        val res = execute("PATCH", "${baseUrl()}/api/v1/plans/${encode(planId)}", payload, requiresAuth = true)
+        return PlanTask.fromJson(res.optJSONObject("task") ?: res)
+    }
+
     suspend fun togglePlan(planId: String, completed: Boolean? = null): Pair<PlanTask, Int> {
         val payload = JSONObject().apply {
             if (completed != null) put("completed", completed)
@@ -281,6 +297,24 @@ class ApiClient(
         return RewardCoupon.fromJson(res.optJSONObject("reward") ?: res)
     }
 
+    suspend fun updateReward(
+        rewardId: String,
+        title: String,
+        description: String,
+        costPoints: Int
+    ): RewardCoupon {
+        val payload = JSONObject()
+            .put("title", title.trim())
+            .put("description", description.trim())
+            .put("cost_points", costPoints)
+        val res = execute("PATCH", "${baseUrl()}/api/v1/rewards/${encode(rewardId)}", payload, requiresAuth = true)
+        return RewardCoupon.fromJson(res.optJSONObject("reward") ?: res)
+    }
+
+    suspend fun deleteReward(rewardId: String) {
+        execute("DELETE", "${baseUrl()}/api/v1/rewards/${encode(rewardId)}", null, requiresAuth = true)
+    }
+
     suspend fun redeemReward(rewardId: String): Pair<RewardCoupon, Int> {
         val res = execute(
             "POST",
@@ -350,6 +384,7 @@ class ApiClient(
                             401 -> "登录状态已过期，请重新登录"
                             403 -> "当前操作没有权限"
                             404 -> "请求的记录不存在"
+                            405 -> "当前服务端暂不支持此操作，请升级服务端"
                             409 -> "状态已变化，请刷新后重试"
                             429 -> "操作太快啦，请稍后再试"
                             in 500..599 -> "服务器暂时开小差了，请稍后重试"

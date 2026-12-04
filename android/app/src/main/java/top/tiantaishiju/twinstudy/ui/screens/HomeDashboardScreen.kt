@@ -111,7 +111,7 @@ import top.tiantaishiju.twinstudy.ui.components.TwinLoadingCard
 import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinTopBar
-import top.tiantaishiju.twinstudy.ui.components.formatEpochClock
+import top.tiantaishiju.twinstudy.ui.components.formatFriendlyEpoch
 import top.tiantaishiju.twinstudy.ui.components.formatRemainingInvite
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 
@@ -127,6 +127,7 @@ fun HomeDashboardScreen(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     var showCreatePlanSheet by rememberSaveable { mutableStateOf(false) }
+    var editingPlan by remember { mutableStateOf<PlanTask?>(null) }
 
     var pairingExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -359,13 +360,14 @@ fun HomeDashboardScreen(
             } else {
                 items(filteredTasks, key = { it.id }) { task ->
                     val canToggle = task.isShared || task.creatorId == myUserId
-                    val canDelete = task.creatorId == myUserId || task.isShared
+                    val canManage = task.creatorId == myUserId || task.isShared
                     PlanTaskCard(
                         task = task,
                         isPaired = overview?.couple != null,
                         canToggle = canToggle,
-                        canDelete = canDelete,
+                        canManage = canManage,
                         onToggle = { scope.launch { repository.togglePlan(task) } },
+                        onEdit = { editingPlan = task },
                         onDelete = { scope.launch { repository.deletePlan(task) } },
                         onStartFocus = { onJumpToFocus(task.id) }
                     )
@@ -374,20 +376,28 @@ fun HomeDashboardScreen(
         }
     }
 
-    if (showCreatePlanSheet) {
+    if (showCreatePlanSheet || editingPlan != null) {
+        val targetEdit = editingPlan
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showCreatePlanSheet = false },
+            onDismissRequest = {
+                showCreatePlanSheet = false
+                editingPlan = null
+            },
             sheetState = sheetState,
             containerColor = TwinColors.BgCanvas,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
-            CreatePlanSheetContent(
+            PlanEditorSheetContent(
+                editingTask = targetEdit,
                 isPaired = overview?.couple != null,
                 defaultShared = uiState.selectedPlanFilter == PlanFilter.SHARED,
                 saving = uiState.isSavingPlan,
-                onDismiss = { showCreatePlanSheet = false },
-                onSubmit = { title, category, planScope, targetMinutes, requestKey, note ->
+                onDismiss = {
+                    showCreatePlanSheet = false
+                    editingPlan = null
+                },
+                onSubmitCreate = { title, category, planScope, targetMinutes, requestKey, note ->
                     scope.launch {
                         val res = repository.createPlan(title, category, planScope, targetMinutes, requestKey, note)
                         if (res.isSuccess) {
@@ -395,6 +405,14 @@ fun HomeDashboardScreen(
                                 repository.setPlanFilter(if (planScope == "shared") PlanFilter.SHARED else PlanFilter.MINE)
                             }
                             showCreatePlanSheet = false
+                        }
+                    }
+                },
+                onSubmitEdit = { planId, title, category, targetMinutes, note ->
+                    scope.launch {
+                        val res = repository.updatePlan(planId, title, category, targetMinutes, note)
+                        if (res.isSuccess) {
+                            editingPlan = null
                         }
                     }
                 }
@@ -439,7 +457,7 @@ private fun UnreadNudgeBanner(
                             color = TwinColors.CoralPartner
                         )
                     }
-                    val ts = formatEpochClock(nudge.createdAt)
+                    val ts = formatFriendlyEpoch(nudge.createdAt)
                     if (ts.isNotBlank()) {
                         Text(
                             text = ts,
@@ -632,19 +650,22 @@ private fun PartnerMetricSlot(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 MetricMini(
                     value = "${slot.todayFocusMinutes}m",
-                    label = "专注"
+                    label = "专注",
+                    modifier = Modifier.weight(1f)
                 )
                 MetricMini(
                     value = "${slot.todayTasksDone}/${slot.todayTasksTotal}",
-                    label = "计划"
+                    label = "计划",
+                    modifier = Modifier.weight(1f)
                 )
                 MetricMini(
                     value = "🔥${slot.streakDays}天",
-                    label = "连续"
+                    label = "连续",
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -652,15 +673,18 @@ private fun PartnerMetricSlot(
 }
 
 @Composable
-private fun MetricMini(value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun MetricMini(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = label,
@@ -784,11 +808,13 @@ private fun CouplePairingCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EnergyTreeCard(couple: CoupleSummary) {
+    val growthPoints = couple.totalStarlightEarned ?: couple.starlightPoints
     val fractionTarget = EnergyTreeProgression.levelProgressFraction(
         treeLevel = couple.treeLevel,
-        starlightPoints = couple.totalStarlightEarned ?: 0,
+        starlightPoints = growthPoints,
         nextLevelPoints = couple.nextLevelPoints
     )
     val animatedFraction by animateFloatAsState(
@@ -808,10 +834,10 @@ private fun EnergyTreeCard(couple: CoupleSummary) {
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -841,12 +867,22 @@ private fun EnergyTreeCard(couple: CoupleSummary) {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                if (couple.totalStarlightEarned != null) {
-                    Text("累计成长 ${couple.totalStarlightEarned}" + if (couple.nextLevelPoints > 0) " / ${couple.nextLevelPoints}" else " · 已满级",
-                        style = MaterialTheme.typography.bodySmall)
-                    LinearProgressIndicator(
+                val progressCaption = if (couple.totalStarlightEarned != null) {
+                    "累计成长 ${couple.totalStarlightEarned}" +
+                        if (couple.nextLevelPoints > 0) " / ${couple.nextLevelPoints}" else " · 已满级"
+                } else {
+                    if (couple.nextLevelPoints > 0) "星光成长 ${couple.starlightPoints} / ${couple.nextLevelPoints}✨"
+                    else "能量树已满级 ✨"
+                }
+                Text(
+                    text = progressCaption,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = TwinColors.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
                     progress = { animatedFraction },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -854,9 +890,10 @@ private fun EnergyTreeCard(couple: CoupleSummary) {
                         .clip(RoundedCornerShape(4.dp)),
                     color = TwinColors.SagePrimary,
                     trackColor = TwinColors.SurfaceMuted,
-                    strokeCap = StrokeCap.Round
-                    )
-                }
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -894,8 +931,9 @@ private fun PlanTaskCard(
     task: PlanTask,
     isPaired: Boolean,
     canToggle: Boolean,
-    canDelete: Boolean,
+    canManage: Boolean,
     onToggle: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     onStartFocus: () -> Unit
 ) {
@@ -905,31 +943,55 @@ private fun PlanTaskCard(
     TwinCard(contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (canToggle) {
-                Checkbox(checked = done, onCheckedChange = { onToggle() },
-                    modifier = Modifier.semantics { contentDescription = "打卡 · ${task.title}" })
+                Checkbox(
+                    checked = done,
+                    onCheckedChange = { onToggle() },
+                    modifier = Modifier.semantics { contentDescription = "打卡 · ${task.title}" }
+                )
             }
-            Text(task.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                textDecoration = if (done && !task.isShared) TextDecoration.LineThrough else null)
-            if (canDelete) {
+            Text(
+                task.title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                textDecoration = if (done && !task.isShared) TextDecoration.LineThrough else null
+            )
+            if (canManage) {
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多计划操作")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("删除计划") }, onClick = {
-                            menuOpen = false
-                            confirmDelete = true
-                        })
+                        DropdownMenuItem(
+                            text = { Text("编辑计划") },
+                            onClick = {
+                                menuOpen = false
+                                onEdit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除计划", color = TwinColors.ErrorRed) },
+                            onClick = {
+                                menuOpen = false
+                                confirmDelete = true
+                            }
+                        )
                     }
                 }
             }
         }
         val owner = when { task.isShared -> "共同约定"; canToggle -> "我的计划"; else -> "Ta 的计划" }
-        Text("$owner · ${task.category} · ${task.targetMinutes} 分钟", style = MaterialTheme.typography.bodySmall,
-            color = TwinColors.InkSecondary)
-        if (task.note.isNotBlank()) Text(task.note, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "$owner · ${task.category} · ${task.targetMinutes} 分钟",
+            style = MaterialTheme.typography.bodySmall,
+            color = TwinColors.InkSecondary
+        )
+        if (task.note.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(task.note, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(modifier = Modifier.height(4.dp))
         val status = when {
-            task.isShared && isPaired -> "我${if (task.myCompleted) "已完成" else "待完成"}　·　Ta ${if (task.partnerCompleted) "已完成" else "待完成"}"
+            task.isShared && isPaired -> "我${if (task.myCompleted) "已完成" else "待完成"} · Ta ${if (task.partnerCompleted) "已完成" else "待完成"}"
             !canToggle -> if (done) "Ta 已完成" else "Ta 待完成"
             else -> if (done) "已完成" else "待完成"
         }
@@ -942,28 +1004,47 @@ private fun PlanTaskCard(
         }
     }
     if (confirmDelete) {
-        AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("删除「${task.title}」？") },
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = TwinColors.BgCanvas,
+            title = { Text("删除「${task.title}」？") },
             text = { Text(if (task.isShared) "双方的计划和这项计划的打卡记录都会删除。" else "这项计划及其打卡记录都会删除。") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("删除计划", color = TwinColors.ErrorRed) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("保留计划") } })
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) {
+                    Text("删除计划", color = TwinColors.ErrorRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text("保留计划")
+                }
+            }
+        )
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CreatePlanSheetContent(
+private fun PlanEditorSheetContent(
+    editingTask: PlanTask?,
     isPaired: Boolean,
     defaultShared: Boolean,
     saving: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (title: String, category: String, scope: String, targetMinutes: Int, requestKey: String, note: String) -> Unit
+    onSubmitCreate: (title: String, category: String, scope: String, targetMinutes: Int, requestKey: String, note: String) -> Unit,
+    onSubmitEdit: (planId: String, title: String, category: String, targetMinutes: Int, note: String) -> Unit
 ) {
-    var title by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf("专业课") }
-    var planScope by rememberSaveable { mutableStateOf(if (isPaired && defaultShared) "shared" else "personal") }
-    var targetMinutes by rememberSaveable { mutableIntStateOf(45) }
-    var note by rememberSaveable { mutableStateOf("") }
-    val requestKey = rememberSaveable(title, category, planScope, targetMinutes, note) { java.util.UUID.randomUUID().toString() }
+    val isEditing = editingTask != null
+    var title by rememberSaveable(editingTask?.id) { mutableStateOf(editingTask?.title ?: "") }
+    var category by rememberSaveable(editingTask?.id) { mutableStateOf(editingTask?.category ?: "专业课") }
+    var planScope by rememberSaveable(editingTask?.id) {
+        mutableStateOf(editingTask?.scope ?: if (isPaired && defaultShared) "shared" else "personal")
+    }
+    var targetMinutes by rememberSaveable(editingTask?.id) { mutableIntStateOf(editingTask?.targetMinutes ?: 45) }
+    var note by rememberSaveable(editingTask?.id) { mutableStateOf(editingTask?.note ?: "") }
+    val requestKey = rememberSaveable(title, category, planScope, targetMinutes, note) {
+        java.util.UUID.randomUUID().toString()
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -975,7 +1056,7 @@ private fun CreatePlanSheetContent(
             .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
         Text(
-            text = "新建学习计划",
+            text = if (isEditing) "编辑学习计划" else "新建学习计划",
             style = MaterialTheme.typography.headlineMedium
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -1001,7 +1082,7 @@ private fun CreatePlanSheetContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TwinConstants.PLAN_CATEGORIES.forEach { cat ->
+            (TwinConstants.PLAN_CATEGORIES + category).distinct().forEach { cat ->
                 val selected = category == cat
                 FilterChip(
                     selected = selected,
@@ -1015,32 +1096,34 @@ private fun CreatePlanSheetContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(text = "计划类型", style = MaterialTheme.typography.labelMedium)
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = planScope == "personal",
-                onClick = { planScope = "personal" },
-                label = { Text("个人计划") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = TwinColors.SageContainer,
-                    selectedLabelColor = TwinColors.SagePrimary
+        if (!isEditing) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(text = "计划类型", style = MaterialTheme.typography.labelMedium)
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = planScope == "personal",
+                    onClick = { planScope = "personal" },
+                    label = { Text("个人计划") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = TwinColors.SageContainer,
+                        selectedLabelColor = TwinColors.SagePrimary
+                    )
                 )
-            )
-            FilterChip(
-                selected = planScope == "shared",
-                enabled = isPaired,
-                onClick = { planScope = "shared" },
-                label = { Text(if (isPaired) "双人共同约定" else "双人共同约定（需先配对）") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = TwinColors.CoralContainer,
-                    selectedLabelColor = TwinColors.CoralPartner
+                FilterChip(
+                    selected = planScope == "shared",
+                    enabled = isPaired,
+                    onClick = { planScope = "shared" },
+                    label = { Text(if (isPaired) "双人共同约定" else "双人共同约定（需先配对）") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = TwinColors.CoralContainer,
+                        selectedLabelColor = TwinColors.CoralPartner
+                    )
                 )
-            )
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -1049,8 +1132,11 @@ private fun CreatePlanSheetContent(
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TwinConstants.PLAN_TARGET_PRESETS.forEach { mins ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            (TwinConstants.PLAN_TARGET_PRESETS + targetMinutes).distinct().sorted().forEach { mins ->
                 val selected = targetMinutes == mins
                 FilterChip(
                     selected = selected,
@@ -1085,14 +1171,20 @@ private fun CreatePlanSheetContent(
                 modifier = Modifier.weight(1f)
             )
             TwinPrimaryButton(
-                text = if (saving) "保存中…" else "保存计划",
+                text = when {
+                    saving -> "保存中…"
+                    isEditing -> "保存修改"
+                    else -> "保存计划"
+                },
                 enabled = !saving,
                 onClick = {
                     val trimmed = title.trim()
                     if (trimmed.isEmpty()) {
                         errorMsg = "请先输入计划标题"
+                    } else if (editingTask != null) {
+                        onSubmitEdit(editingTask.id, trimmed, category, targetMinutes, note.trim())
                     } else {
-                        onSubmit(trimmed, category, planScope, targetMinutes, requestKey, note.trim())
+                        onSubmitCreate(trimmed, category, planScope, targetMinutes, requestKey, note.trim())
                     }
                 },
                 modifier = Modifier.weight(1f)

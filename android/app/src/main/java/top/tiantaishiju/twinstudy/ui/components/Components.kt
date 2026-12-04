@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import top.tiantaishiju.twinstudy.data.FocusHistoryDay
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.max
@@ -495,7 +498,8 @@ fun FocusRingCanvas(
     isPaused: Boolean,
     clockText: String,
     subtitleText: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    diameter: Dp = 224.dp
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
@@ -512,14 +516,15 @@ fun FocusRingCanvas(
     )
     val glowAlpha by animateFloatAsState(if (isRunning) 0.16f else 0f,
         animationSpec = tween(220), label = "focusGlow")
+    val isCompact = diameter < 200.dp
 
     Box(
-        modifier = modifier.size(224.dp),
+        modifier = modifier.size(diameter),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            val strokePx = 14.dp.toPx()
-            val inset = strokePx / 2f + 10.dp.toPx()
+            val strokePx = if (isCompact) 12.dp.toPx() else 14.dp.toPx()
+            val inset = strokePx / 2f + if (isCompact) 8.dp.toPx() else 10.dp.toPx()
             val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
 
@@ -558,11 +563,14 @@ fun FocusRingCanvas(
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = clockText,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 38.sp,
+                    fontSize = if (isCompact) 34.sp else 38.sp,
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                     letterSpacing = 0.5.sp
@@ -570,7 +578,7 @@ fun FocusRingCanvas(
                 color = TwinColors.InkPrimary,
                 maxLines = 1
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
@@ -582,6 +590,7 @@ fun FocusRingCanvas(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SevenDayComparisonChart(
     days: List<FocusHistoryDay>,
@@ -596,45 +605,92 @@ fun SevenDayComparisonChart(
     )
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(if (partnerName == null) "近 7 日专注" else "近 7 日双人专注对比", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (partnerName == null) "近 7 日专注" else "近 7 日双人专注对比",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            if (visibleDays.any { it.myMinutes > 0 || it.partnerMinutes > 0 }) {
+                Text(
+                    text = "0–${maxMinutes}m",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = TwinColors.InkSecondary
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         if (visibleDays.none { it.myMinutes > 0 || it.partnerMinutes > 0 }) {
-            Text("完成第一次专注后，这里会显示近七天趋势。", style = MaterialTheme.typography.bodyMedium,
-                color = TwinColors.InkSecondary)
+            Text(
+                "完成第一次专注后，这里会显示近七天趋势。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TwinColors.InkSecondary
+            )
         } else {
-            LegendChip(color = TwinColors.SagePrimary, label = myName.ifBlank { "我" })
-            if (partnerName != null) LegendChip(color = TwinColors.CoralPartner, label = partnerName)
-            Text("刻度 0–$maxMinutes 分钟", style = MaterialTheme.typography.bodySmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                LegendChip(color = TwinColors.SagePrimary, label = myName.ifBlank { "我" })
+                if (partnerName != null) {
+                    LegendChip(color = TwinColors.CoralPartner, label = partnerName)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .height(108.dp)
             ) {
-                val count = visibleDays.size
+                val count = visibleDays.size.coerceAtLeast(1)
                 val slotWidth = size.width / count
-                val barWidth = (slotWidth * 0.24f).coerceIn(8.dp.toPx(), 16.dp.toPx())
+                val barWidth = (slotWidth * 0.24f).coerceIn(8.dp.toPx(), 15.dp.toPx())
                 val gap = 4.dp.toPx()
-                val chartHeight = size.height - 6.dp.toPx()
+                val baselineY = size.height - 4.dp.toPx()
+                val usableHeight = baselineY - 6.dp.toPx()
 
+                // Subtle horizontal guide & baseline so zero-minute days stay visually anchored
+                drawLine(
+                    color = TwinColors.BorderSubtle.copy(alpha = 0.65f),
+                    start = Offset(0f, baselineY * 0.5f),
+                    end = Offset(size.width, baselineY * 0.5f),
+                    strokeWidth = 1.dp.toPx()
+                )
+                drawLine(
+                    color = TwinColors.BorderSubtle,
+                    start = Offset(0f, baselineY),
+                    end = Offset(size.width, baselineY),
+                    strokeWidth = 1.dp.toPx()
+                )
+
+                val minDotHeight = 3.dp.toPx()
                 visibleDays.forEachIndexed { idx, day ->
                     val centerX = slotWidth * idx + slotWidth / 2f
-                    val myH = (day.myMinutes.toFloat() / maxMinutes.toFloat()) * chartHeight
-                    val partnerH = (day.partnerMinutes.toFloat() / maxMinutes.toFloat()) * chartHeight
+                    val myH = if (day.myMinutes > 0) {
+                        max(6.dp.toPx(), (day.myMinutes.toFloat() / maxMinutes.toFloat()) * usableHeight)
+                    } else 0f
+                    val partnerH = if (day.partnerMinutes > 0) {
+                        max(6.dp.toPx(), (day.partnerMinutes.toFloat() / maxMinutes.toFloat()) * usableHeight)
+                    } else 0f
 
                     val myX = if (partnerName != null) centerX - barWidth - gap / 2f else centerX - barWidth / 2f
                     drawRoundRect(
-                        color = TwinColors.SagePrimary,
-                        topLeft = Offset(myX, chartHeight - myH),
-                        size = Size(barWidth, myH),
+                        color = if (myH > 0f) TwinColors.SagePrimary else TwinColors.BorderSubtle,
+                        topLeft = Offset(myX, baselineY - max(minDotHeight, myH)),
+                        size = Size(barWidth, max(minDotHeight, myH)),
                         cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                     )
 
                     if (partnerName != null) {
                         val partnerX = centerX + gap / 2f
                         drawRoundRect(
-                            color = TwinColors.CoralPartner,
-                            topLeft = Offset(partnerX, chartHeight - partnerH),
-                            size = Size(barWidth, partnerH),
+                            color = if (partnerH > 0f) TwinColors.CoralPartner else TwinColors.BorderSubtle,
+                            topLeft = Offset(partnerX, baselineY - max(minDotHeight, partnerH)),
+                            size = Size(barWidth, max(minDotHeight, partnerH)),
                             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                         )
                     }
@@ -650,6 +706,7 @@ fun SevenDayComparisonChart(
                             fontSize = 11.sp,
                             fontFeatureSettings = "tnum"
                         ),
+                        color = TwinColors.InkSecondary,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         modifier = Modifier.weight(1f)
@@ -657,12 +714,21 @@ fun SevenDayComparisonChart(
                 }
             }
             var showDetails by rememberSaveable { mutableStateOf(false) }
-            TextButton(onClick = { showDetails = !showDetails }) { Text(if (showDetails) "收起每日时长" else "查看每日时长") }
+            TextButton(
+                onClick = { showDetails = !showDetails },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Text(if (showDetails) "收起每日时长" else "查看每日时长")
+            }
             AnimatedVisibility(showDetails) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     visibleDays.forEach { day ->
-                        Text("${day.date}　我 ${day.myMinutes} 分钟" + if (partnerName != null) "　Ta ${day.partnerMinutes} 分钟" else "",
-                            style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${day.date}　我 ${day.myMinutes} 分钟" +
+                                if (partnerName != null) "　·　Ta ${day.partnerMinutes} 分钟" else "",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = TwinColors.InkSecondary
+                        )
                     }
                 }
             }
@@ -691,12 +757,37 @@ private fun LegendChip(color: Color, label: String) {
 
 private val shanghaiZone: ZoneId = ZoneId.of("Asia/Shanghai")
 private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val monthDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
+private val monthDayClockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 fun formatEpochClock(epochSeconds: Double): String {
     if (epochSeconds <= 0.0) return ""
     return runCatching {
         val instant = Instant.ofEpochSecond(epochSeconds.toLong())
         instant.atZone(shanghaiZone).format(timeFormatter)
+    }.getOrDefault("")
+}
+
+fun formatFriendlyEpoch(
+    epochSeconds: Double,
+    today: LocalDate = LocalDate.now(shanghaiZone)
+): String {
+    if (epochSeconds <= 0.0) return ""
+    return runCatching {
+        val zoned = Instant.ofEpochSecond(epochSeconds.toLong()).atZone(shanghaiZone)
+        val date = zoned.toLocalDate()
+        when (date) {
+            today -> zoned.format(timeFormatter)
+            today.minusDays(1) -> "昨天 ${zoned.format(timeFormatter)}"
+            else -> zoned.format(monthDayClockFormatter)
+        }
+    }.getOrDefault("")
+}
+
+fun formatShortDate(epochSeconds: Double): String {
+    if (epochSeconds <= 0.0) return ""
+    return runCatching {
+        Instant.ofEpochSecond(epochSeconds.toLong()).atZone(shanghaiZone).format(monthDayFormatter)
     }.getOrDefault("")
 }
 

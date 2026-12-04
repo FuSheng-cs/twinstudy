@@ -20,6 +20,13 @@ internal class UpdateDownloads(context: Context) {
         readStatus(apk)
     }
 
+    suspend fun installUri(apk: UpdateApk): Uri? = withContext(Dispatchers.IO) {
+        val service = manager ?: return@withContext null
+        val id = downloads.getLong(apk.fileName, -1L)
+        if (id <= 0) return@withContext null
+        runCatching { service.getUriForDownloadedFile(id) }.getOrNull()
+    }
+
     suspend fun enqueue(apk: UpdateApk): UpdateDownloadStatus = withContext(Dispatchers.IO) {
         val service = manager ?: return@withContext UpdateDownloadStatus.FAILED
         val current = readStatus(apk)

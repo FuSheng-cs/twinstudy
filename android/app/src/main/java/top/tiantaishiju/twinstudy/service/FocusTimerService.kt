@@ -413,8 +413,10 @@ class FocusTimerService : Service() {
     }
 
     private fun notificationSignature(payload: LiveIslandPayload): String {
-        // Android counts seconds in SystemUI. Repost only to advance progress or change state.
-        return "${payload.sessionId}|${payload.status}|${payload.liveElapsedSeconds / 10}|${payload.subject}|${payload.partnerName}|${payload.partnerSubject}"
+        val highFreq = payload.isPreview || (payload.isPomodoro && payload.remainingSeconds <= 60)
+        val timeBucket = if (highFreq) payload.displaySeconds else payload.liveElapsedSeconds / 15
+        val title = top.tiantaishiju.twinstudy.island.IslandFormatter.notificationTitle(payload)
+        return "${payload.sessionId}|${payload.status}|$timeBucket|$title|${payload.partnerName}|${payload.partnerSubject}"
     }
 
     private fun stopPreviewAndExit() {
