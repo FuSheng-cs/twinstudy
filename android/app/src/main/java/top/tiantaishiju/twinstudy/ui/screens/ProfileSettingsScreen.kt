@@ -409,7 +409,7 @@ fun ProfileSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "灵动岛与实况胶囊适配",
+                                text = "灵动岛与胶囊适配",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(

@@ -514,7 +514,7 @@ private fun DualPartnerHeroCard(overview: CoupleOverview) {
     TwinCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             PartnerMetricSlot(
                 slot = overview.me,
@@ -587,7 +587,7 @@ private fun PartnerMetricSlot(
         shape = RoundedCornerShape(16.dp),
         color = containerColor.copy(alpha = 0.55f)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -650,22 +650,19 @@ private fun PartnerMetricSlot(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 MetricMini(
                     value = "${slot.todayFocusMinutes}m",
-                    label = "专注",
-                    modifier = Modifier.weight(1f)
+                    label = "专注"
                 )
                 MetricMini(
                     value = "${slot.todayTasksDone}/${slot.todayTasksTotal}",
-                    label = "计划",
-                    modifier = Modifier.weight(1f)
+                    label = "计划"
                 )
                 MetricMini(
                     value = "🔥${slot.streakDays}天",
-                    label = "连续",
-                    modifier = Modifier.weight(1f)
+                    label = "连续"
                 )
             }
         }
@@ -673,8 +670,8 @@ private fun PartnerMetricSlot(
 }
 
 @Composable
-private fun MetricMini(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+private fun MetricMini(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -683,8 +680,7 @@ private fun MetricMini(value: String, label: String, modifier: Modifier = Modifi
                 fontFeatureSettings = "tnum"
             ),
             maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
         Text(
             text = label,
