@@ -73,6 +73,7 @@ import top.tiantaishiju.twinstudy.island.CutoutPreset
 import top.tiantaishiju.twinstudy.island.DeviceRomDetector
 import top.tiantaishiju.twinstudy.island.IslandSettingsNavigator
 import top.tiantaishiju.twinstudy.service.FocusTimerService
+import top.tiantaishiju.twinstudy.ui.components.AppUpdateDialog
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
 import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
@@ -108,6 +109,7 @@ fun ProfileSettingsScreen(
 
     var showUnbindDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var showIslandSettings by rememberSaveable { mutableStateOf(false) }
     var showIslandGuide by remember { mutableStateOf(false) }
 
@@ -154,7 +156,8 @@ fun ProfileSettingsScreen(
     ) {
         TwinTopBar(
             title = "我的与设置",
-            subtitle = if (meProfile != null) "@${meProfile.username}" else "个人资料、陪伴关系与连接设置"
+            subtitle = if (meProfile != null) "@${meProfile.username}" else "个人资料、陪伴关系与连接设置",
+            trailing = { TextButton(onClick = { showUpdateDialog = true }) { Text("检查更新") } }
         )
 
         LazyColumn(
@@ -748,6 +751,8 @@ fun ProfileSettingsScreen(
             }
         }
     }
+
+    if (showUpdateDialog) AppUpdateDialog(onDismiss = { showUpdateDialog = false })
 
     if (showUnbindDialog) {
         AlertDialog(

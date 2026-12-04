@@ -33,4 +33,6 @@ cd android
 
 发布签名由维护者在本地 `android/signing.properties` 配置。运行 `:app:assembleRelease` 后，安装包位于 `android/app/build/outputs/apk/release/`。
 
+从 1.2.1 开始，可在「我的 → 检查更新」获取 GitHub 的正式版 APK。Android 10 及以上使用系统下载，完成后可从下载记录打开 APK 安装。首次从更早的版本升级时，请从 GitHub 下载签名包。 [GitHub Release](https://github.com/FuSheng-cs/twinstudy/releases/latest)
+
 开发协作见 [AGENTS.md](AGENTS.md)，历史变更见 [CHANGELOG.md](CHANGELOG.md)，发布记录见 [docs/releases](docs/releases/)。
