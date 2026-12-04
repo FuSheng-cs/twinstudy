@@ -1,0 +1,8 @@
+[Unit]
+Description=Verified TwinStudy SQLite backup
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=true
+ExecStart=%h/twinstudy/.venv/bin/python %h/twinstudy/current/tools/backup.py --source %h/twinstudy/data/twinstudy.db --directory %h/twinstudy/backups --keep 14

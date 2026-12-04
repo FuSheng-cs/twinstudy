@@ -1,0 +1,173 @@
+package top.tiantaishiju.twinstudy
+
+import top.tiantaishiju.twinstudy.island.CameraDock
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import top.tiantaishiju.twinstudy.data.AppStateReducer
+import top.tiantaishiju.twinstudy.data.AppUiState
+import top.tiantaishiju.twinstudy.island.CutoutPreset
+import top.tiantaishiju.twinstudy.island.DeviceRomDetector
+import top.tiantaishiju.twinstudy.island.DeviceVendor
+import top.tiantaishiju.twinstudy.island.IslandFormatter
+import top.tiantaishiju.twinstudy.island.LiveIslandPayload
+
+class IslandPlatformTest {
+
+    @Test
+    fun deviceRomDetectorClassifiesVivoAndHonorAcrossAndroid15And16() {
+        val vivo16 = DeviceRomDetector.classify(
+            manufacturer = "vivo",
+            brand = "vivo",
+            model = "V2309A",
+            vivoOsVersion = "OriginOS 6",
+            apiLevel = 36
+        )
+        assertEquals(DeviceVendor.VIVO, vivo16.vendor)
+        assertTrue(vivo16.isVivo)
+        assertFalse(vivo16.isHonor)
+        assertTrue(vivo16.supportsNativeLiveUpdates)
+        assertEquals("vivo 原子岛", vivo16.islandFeatureName)
+        assertEquals("OriginOS 6 · Android 16", vivo16.summaryTag)
+
+        val honor15 = DeviceRomDetector.classify(
+            manufacturer = "HONOR",
+            brand = "HONOR",
+            model = "DNN-AN00",
+            magicOsVersion = "9.0",
+            apiLevel = 35
+        )
+        assertEquals(DeviceVendor.HONOR, honor15.vendor)
+        assertTrue(honor15.isHonor)
+        assertFalse(honor15.supportsNativeLiveUpdates)
+        assertEquals("荣耀灵动胶囊", honor15.islandFeatureName)
+        assertEquals("MagicOS 9.0 · Android 15", honor15.summaryTag)
+
+        val honor16 = DeviceRomDetector.classify(
+            manufacturer = "HONOR",
+            brand = "HONOR",
+            model = "DNN-AN00",
+            magicOsVersion = "MagicOS 10.0",
+            apiLevel = 36
+        )
+        assertTrue(honor16.supportsNativeLiveUpdates)
+        assertEquals("MagicOS 10.0 · Android 16", honor16.summaryTag)
+        assertTrue(honor16.setupGuideSteps.isNotEmpty())
+    }
+
+    @Test
+    fun shortCriticalTextStaysWithinAndroid16ChipBudget() {
+        val cases = listOf(
+            LiveIslandPayload("s1", "高数", "pomodoro", 25, "running", 0),
+            LiveIslandPayload("s2", "高数", "pomodoro", 25, "running", 1495),
+            LiveIslandPayload("s3", "英语", "pomodoro", 60, "paused", 600),
+            LiveIslandPayload("s4", "刷题", "free", 0, "running", 3905),
+            LiveIslandPayload("s5", "论文", "free", 0, "running", 14399)
+        )
+        cases.forEach { payload ->
+            val chip = IslandFormatter.shortCriticalText(payload)
+            assertTrue("Chip text '$chip' exceeded 6 chars", chip.length <= 6)
+            assertTrue(chip.isNotBlank())
+        }
+        assertEquals("25:00", IslandFormatter.shortCriticalText(cases[0]))
+        assertEquals("00:05", IslandFormatter.shortCriticalText(cases[1]))
+        assertEquals("暂停", IslandFormatter.shortCriticalText(cases[2]))
+        assertEquals("1h05m", IslandFormatter.shortCriticalText(cases[3]))
+    }
+
+    @Test
+    fun chronometerBaseAndProgressPermilleAreAccurate() {
+        val nowWall = 1_700_000_000_000L
+        val pomo = LiveIslandPayload(
+            sessionId = "p1",
+            subject = "专业课",
+            mode = "pomodoro",
+            plannedMinutes = 25,
+            status = "running",
+            liveElapsedSeconds = 750,
+            partnerName = "小希",
+            partnerAvatar = "🐰",
+            partnerSubject = "英语"
+        )
+        assertEquals(500, IslandFormatter.computeProgressPermille(pomo))
+        assertEquals(nowWall + 750_000L, IslandFormatter.computeChronometerBaseWallMs(pomo, nowWall))
+        assertTrue(IslandFormatter.contentTitle(pomo).contains("12:30"))
+        assertTrue(IslandFormatter.contentTitle(pomo).contains("专业课"))
+        assertTrue(IslandFormatter.contentText(pomo).contains("小希"))
+        assertTrue(IslandFormatter.contentText(pomo).contains("英语"))
+        assertEquals("💕 同频共学", IslandFormatter.subText(pomo))
+        assertEquals("专业课", IslandFormatter.collapsedLabel(pomo))
+
+        val previewPayload = pomo.copy(isPreview = true, subject = "高数冲刺", plannedMinutes = 1, liveElapsedSeconds = 45)
+        assertTrue(IslandFormatter.contentTitle(previewPayload).contains("00:15"))
+        assertTrue(IslandFormatter.contentTitle(previewPayload).contains("高数冲刺"))
+        assertEquals("高数冲刺·预览", IslandFormatter.collapsedLabel(previewPayload))
+
+        val free = LiveIslandPayload(
+            sessionId = "f1",
+            subject = "阅读",
+            mode = "free",
+            plannedMinutes = 0,
+            status = "running",
+            liveElapsedSeconds = 900
+        )
+        assertEquals(250, IslandFormatter.computeProgressPermille(free))
+        assertEquals(nowWall - 900_000L, IslandFormatter.computeChronometerBaseWallMs(free, nowWall))
+    }
+
+    @Test
+    fun centredCameraReservesBothTextLanes() {
+        val x100 = CameraDock.calculate(1260, 3.5f, 585, 0, 675, 120)!!
+        val left = 630 + x100.xOffset - x100.width / 2
+        assertEquals(630, left + x100.clockLane + x100.gap / 2)
+        assertTrue(x100.top in 1..29)
+        assertTrue(x100.top + x100.height >= 120)
+        assertTrue(x100.gap > 90)
+        assertTrue(x100.clockLane > x100.dotLane)
+        assertEquals(null, CameraDock.calculate(1080, 3f, 0, 0, 0, 0))
+        assertEquals(null, CameraDock.calculate(1080, 3f, 12, 10, 85, 80))
+        val wide = CameraDock.calculate(1080, 3f, 448, 22, 652, 92, wide = true)!!
+        assertTrue(wide.gap > 204)
+        val gapCentre = 540 + wide.xOffset - wide.width / 2 + wide.clockLane + wide.gap / 2
+        assertTrue(kotlin.math.abs(gapCentre - 550) <= 1)
+    }
+
+    @Test
+    fun floatingTopClearanceAndPillWidthRespectPresetAndVendorDefaults() {
+        val density = 3f
+        val vivoTop = IslandFormatter.computeFloatingTopY(CutoutPreset.VIVO_PUNCH, 0, density, DeviceVendor.OTHER)
+        val honorTop = IslandFormatter.computeFloatingTopY(CutoutPreset.HONOR_PILL, 0, density, DeviceVendor.OTHER)
+        assertEquals((38 * density + 4 * density).toInt(), vivoTop)
+        assertEquals((44 * density + 4 * density).toInt(), honorTop)
+        assertTrue(honorTop > vivoTop)
+
+        // When measured cutout inset is larger than preset minimum, honor measured safe top + 4dp
+        val tallCutoutTop = IslandFormatter.computeFloatingTopY(CutoutPreset.AUTO, 160, density, DeviceVendor.HONOR)
+        assertEquals(160 + (4 * density).toInt(), tallCutoutTop)
+
+        val honorWidth = IslandFormatter.computeFloatingMinPillWidthPx(CutoutPreset.AUTO, 0, density, DeviceVendor.HONOR)
+        val vivoWidth = IslandFormatter.computeFloatingMinPillWidthPx(CutoutPreset.AUTO, 0, density, DeviceVendor.VIVO)
+        assertTrue(honorWidth > vivoWidth)
+    }
+
+    @Test
+    fun reducerPreservesIslandPreferencesOnLogoutAndUnauthorized() {
+        val state = AppUiState(
+            isAuthenticated = true,
+            floatingIslandEnabled = true,
+            cutoutPreset = CutoutPreset.HONOR_PILL,
+            vivoSuperxEnabled = false
+        )
+        val loggedOut = AppStateReducer.onLoggedOut(state)
+        assertTrue(loggedOut.floatingIslandEnabled)
+        assertEquals(CutoutPreset.HONOR_PILL, loggedOut.cutoutPreset)
+        assertFalse(loggedOut.vivoSuperxEnabled)
+
+        val unauth = AppStateReducer.onUnauthorized(state)
+        assertTrue(unauth.floatingIslandEnabled)
+        assertEquals(CutoutPreset.HONOR_PILL, unauth.cutoutPreset)
+        assertFalse(unauth.vivoSuperxEnabled)
+    }
+}

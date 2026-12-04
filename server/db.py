@@ -1,0 +1,197 @@
+import hashlib
+import hmac
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import date, datetime, time as day_time, timedelta
+from uuid import uuid4
+
+from fastapi import HTTPException, Request
+
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS couples (
+    id TEXT PRIMARY KEY, created_at REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','unbound')),
+    starlight_points INTEGER NOT NULL DEFAULT 0 CHECK(starlight_points >= 0),
+    total_starlight_earned INTEGER NOT NULL DEFAULT 0 CHECK(total_starlight_earned >= 0)
+);
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL, display_name TEXT NOT NULL, avatar_emoji TEXT NOT NULL,
+    study_goal TEXT NOT NULL, daily_target_minutes INTEGER NOT NULL DEFAULT 60,
+    couple_id TEXT REFERENCES couples(id), created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_users_couple ON users(couple_id);
+CREATE TABLE IF NOT EXISTS tokens (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invites (
+    code TEXT PRIMARY KEY, creator_id TEXT NOT NULL REFERENCES users(id),
+    expires_at REAL NOT NULL, used_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_invites_creator ON invites(creator_id);
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY, couple_id TEXT REFERENCES couples(id),
+    creator_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL,
+    title TEXT NOT NULL, category TEXT NOT NULL, target_minutes INTEGER NOT NULL,
+    due_date TEXT NOT NULL, note TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_plans_creator_date ON plans(creator_id,due_date);
+CREATE INDEX IF NOT EXISTS ix_plans_couple_date ON plans(couple_id,due_date);
+CREATE TABLE IF NOT EXISTS plan_checkins (
+    plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id), created_at REAL NOT NULL,
+    awarded_points INTEGER NOT NULL, awarded_couple_id TEXT REFERENCES couples(id),
+    PRIMARY KEY(plan_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS ix_checkins_user_time ON plan_checkins(user_id,created_at);
+CREATE TABLE IF NOT EXISTS focus_sessions (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+    couple_id TEXT REFERENCES couples(id), plan_id TEXT REFERENCES plans(id) ON DELETE SET NULL,
+    subject TEXT NOT NULL, mode TEXT NOT NULL, planned_minutes INTEGER NOT NULL,
+    status TEXT NOT NULL, started_at REAL NOT NULL, last_resumed_at REAL NOT NULL,
+    accumulated_seconds INTEGER NOT NULL DEFAULT 0, ended_at REAL,
+    duration_minutes INTEGER NOT NULL DEFAULT 0, earned_points INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_active_focus_user ON focus_sessions(user_id)
+    WHERE status IN ('running', 'paused');
+CREATE INDEX IF NOT EXISTS ix_focus_user_end ON focus_sessions(user_id,ended_at);
+CREATE INDEX IF NOT EXISTS ix_focus_user_start ON focus_sessions(user_id,started_at);
+CREATE TABLE IF NOT EXISTS couple_daily_bonuses (
+    couple_id TEXT NOT NULL REFERENCES couples(id), date TEXT NOT NULL,
+    awarded_at REAL NOT NULL, PRIMARY KEY(couple_id,date)
+);
+CREATE TABLE IF NOT EXISTS nudges (
+    id TEXT PRIMARY KEY, couple_id TEXT NOT NULL REFERENCES couples(id),
+    sender_id TEXT NOT NULL REFERENCES users(id), receiver_id TEXT NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL, preset_key TEXT, message TEXT NOT NULL, created_at REAL NOT NULL,
+    read_at REAL, ack_reply TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_nudges_sender_time ON nudges(sender_id,created_at);
+CREATE INDEX IF NOT EXISTS ix_nudges_couple_time ON nudges(couple_id,created_at);
+CREATE TABLE IF NOT EXISTS rewards (
+    id TEXT PRIMARY KEY, couple_id TEXT NOT NULL REFERENCES couples(id),
+    creator_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, description TEXT NOT NULL,
+    cost_points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'available',
+    redeemed_by TEXT REFERENCES users(id), redeemed_at REAL, fulfilled_at REAL, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_rewards_couple_time ON rewards(couple_id,created_at);
+"""
+
+
+def now() -> float:
+    return time.time()
+
+
+def new_id() -> str:
+    return uuid4().hex
+
+
+@contextmanager
+def connect():
+    path = config.database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=15, check_same_thread=False)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA journal_mode=WAL")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def initialize():
+    with connect() as conn:
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
+
+
+def connection(request: Request):
+    with connect() as conn:
+        conn.execute("BEGIN" if request.method == "GET" else "BEGIN IMMEDIATE")
+        yield conn
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def password_hash(password: str) -> str:
+    salt = secrets.token_hex(16)
+    hashed = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 310_000)
+    return f"{salt}${hashed.hex()}"
+
+
+def check_password(password: str, stored: str) -> bool:
+    try:
+        salt, expected = stored.split("$")
+        hashed = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 310_000)
+        return hmac.compare_digest(hashed.hex(), expected)
+    except ValueError:
+        return False
+
+
+def local_date(timestamp: float) -> date:
+    return datetime.fromtimestamp(timestamp, config.timezone()).date()
+
+
+def parse_date(value: str) -> date:
+    try:
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            return date.fromisoformat(value)
+    except ValueError:
+        pass
+    raise HTTPException(422, "请输入有效的日期，格式为 YYYY-MM-DD")
+
+
+def requested_date(value: str | None) -> date:
+    return local_date(now()) if value is None else parse_date(value)
+
+
+def day_bounds(day: date) -> tuple[float, float]:
+    tz = config.timezone()
+    # Ordinal arithmetic also supports a query for 9999-12-31.
+    epoch = date(1970, 1, 1)
+
+    def midnight(d):
+        offset = datetime.combine(d, day_time.min, tz).utcoffset()
+        return (d - epoch).days * 86400.0 - offset.total_seconds()
+
+    start = midnight(day)
+    end = start + 86400 if day == date.max else midnight(day + timedelta(days=1))
+    return start, end
+
+
+def partner(conn, user):
+    return conn.execute(
+        "SELECT * FROM users WHERE couple_id=? AND id<>?", (user["couple_id"], user["id"])
+    ).fetchone()
+
+
+TREE = ((0, "嫩芽萌动"), (100, "晨露小苗"), (300, "向阳枝桠"),
+        (650, "繁花初绽"), (1200, "星光树冠"), (2000, "双星守望树"))
+
+
+def growth(conn, couple_id):
+    row = conn.execute("SELECT * FROM couples WHERE id=? AND status='active'", (couple_id,)).fetchone()
+    earned = row["total_starlight_earned"] if row else 0
+    level = sum(earned >= threshold for threshold, _ in TREE)
+    return {"starlight_points": row["starlight_points"] if row else 0, "tree_level": level,
+            "tree_stage_name": TREE[level - 1][1],
+            "next_level_points": TREE[level][0] if level < len(TREE) else 0}
+
+
+def adjust_points(conn, couple_id, delta):
+    conn.execute(
+        """UPDATE couples SET starlight_points=MAX(0,starlight_points+?),
+           total_starlight_earned=MAX(0,total_starlight_earned+?) WHERE id=?""",
+        (delta, delta, couple_id),
+    )

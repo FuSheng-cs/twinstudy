@@ -1,0 +1,644 @@
+package top.tiantaishiju.twinstudy.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import kotlin.math.max
+import kotlin.math.min
+
+object TwinConstants {
+    const val DEFAULT_SERVER_URL = "https://tiantaishiju.top/twinstudy"
+    const val DEBUG_LOCAL_URL = "http://10.0.2.2:47870"
+    val AVATAR_EMOJIS = listOf("🦊", "🐰", "🐻", "🐱", "🐼", "🐨", "🦉", "🌱")
+    val PLAN_CATEGORIES = listOf("专业课", "英语", "刷题", "阅读", "论文", "其他")
+    val FOCUS_SUBJECT_PRESETS = listOf("高数", "英语", "专业课", "刷题", "阅读")
+    val POMODORO_PRESETS = listOf(25, 45, 60)
+    val PLAN_TARGET_PRESETS = listOf(25, 45, 60, 90)
+    val NUDGE_PRESETS = listOf(
+        "start_focus" to "该开启第一轮专注啦 ✨",
+        "join_room" to "一起进25分钟自习室吧 📚",
+        "drink_water" to "喝口水休息一下，我陪你 🍵",
+        "cheer_up" to "看到你在认真学，超棒 💛"
+    )
+}
+
+data class UserProfile(
+    val id: String,
+    val username: String,
+    val displayName: String,
+    val avatarEmoji: String,
+    val studyGoal: String,
+    val dailyTargetMinutes: Int,
+    val coupleId: String?
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): UserProfile = UserProfile(
+            id = obj.optString("id", ""),
+            username = obj.optString("username", ""),
+            displayName = obj.optString("display_name", obj.optString("username", "")),
+            avatarEmoji = obj.optString("avatar_emoji", "🦊").ifBlank { "🦊" },
+            studyGoal = obj.optString("study_goal", ""),
+            dailyTargetMinutes = obj.optInt("daily_target_minutes", 120),
+            coupleId = obj.optNullableString("couple_id")
+        )
+    }
+}
+
+data class FocusSession(
+    val id: String,
+    val userId: String,
+    val coupleId: String?,
+    val planId: String?,
+    val subject: String,
+    val mode: String,
+    val plannedMinutes: Int,
+    val status: String,
+    val startedAt: Double,
+    val lastResumedAt: Double,
+    val accumulatedSeconds: Int,
+    val elapsedSeconds: Int,
+    val endedAt: Double?,
+    val earnedPoints: Int,
+    val note: String
+) {
+    val isRunning: Boolean get() = status == "running"
+    val isPaused: Boolean get() = status == "paused"
+    val isActive: Boolean get() = isRunning || isPaused
+    val isPomodoro: Boolean get() = mode == "pomodoro"
+
+    companion object {
+        fun fromJson(obj: JSONObject): FocusSession = FocusSession(
+            id = obj.optString("id", ""),
+            userId = obj.optString("user_id", ""),
+            coupleId = obj.optNullableString("couple_id"),
+            planId = obj.optNullableString("plan_id"),
+            subject = obj.optString("subject", "专注学习"),
+            mode = obj.optString("mode", "pomodoro"),
+            plannedMinutes = obj.optInt("planned_minutes", 25),
+            status = obj.optString("status", "running"),
+            startedAt = obj.optDouble("started_at", 0.0),
+            lastResumedAt = obj.optDouble("last_resumed_at", 0.0),
+            accumulatedSeconds = obj.optInt("accumulated_seconds", 0),
+            elapsedSeconds = obj.optInt("elapsed_seconds", 0),
+            endedAt = obj.optNullableDouble("ended_at"),
+            earnedPoints = obj.optInt("earned_points", 0),
+            note = obj.optString("note", "")
+        )
+    }
+}
+
+data class PlanTask(
+    val id: String,
+    val coupleId: String?,
+    val creatorId: String,
+    val scope: String,
+    val title: String,
+    val category: String,
+    val targetMinutes: Int,
+    val dueDate: String,
+    val note: String,
+    val myCompleted: Boolean,
+    val partnerCompleted: Boolean,
+    val createdAt: Double
+) {
+    val isShared: Boolean get() = scope == "shared"
+
+    companion object {
+        fun fromJson(obj: JSONObject): PlanTask = PlanTask(
+            id = obj.optString("id", ""),
+            coupleId = obj.optNullableString("couple_id"),
+            creatorId = obj.optString("creator_id", ""),
+            scope = obj.optString("scope", "personal"),
+            title = obj.optString("title", ""),
+            category = obj.optString("category", "其他"),
+            targetMinutes = obj.optInt("target_minutes", 45),
+            dueDate = obj.optString("due_date", ""),
+            note = obj.optString("note", ""),
+            myCompleted = obj.optBoolean("my_completed", false),
+            partnerCompleted = obj.optBoolean("partner_completed", false),
+            createdAt = obj.optDouble("created_at", 0.0)
+        )
+    }
+}
+
+data class NudgeItem(
+    val id: String,
+    val coupleId: String,
+    val senderId: String,
+    val senderName: String,
+    val senderAvatar: String,
+    val receiverId: String,
+    val kind: String,
+    val presetKey: String?,
+    val message: String,
+    val createdAt: Double,
+    val readAt: Double?,
+    val ackReply: String?
+) {
+    val isRead: Boolean get() = readAt != null
+
+    companion object {
+        fun fromJson(obj: JSONObject): NudgeItem = NudgeItem(
+            id = obj.optString("id", ""),
+            coupleId = obj.optString("couple_id", ""),
+            senderId = obj.optString("sender_id", ""),
+            senderName = obj.optString("sender_name", ""),
+            senderAvatar = obj.optString("sender_avatar", "🐰").ifBlank { "🐰" },
+            receiverId = obj.optString("receiver_id", ""),
+            kind = obj.optString("kind", "nudge"),
+            presetKey = obj.optNullableString("preset_key"),
+            message = obj.optString("message", ""),
+            createdAt = obj.optDouble("created_at", 0.0),
+            readAt = obj.optNullableDouble("read_at"),
+            ackReply = obj.optNullableString("ack_reply")
+        )
+    }
+}
+
+data class RewardCoupon(
+    val id: String,
+    val coupleId: String,
+    val creatorId: String,
+    val creatorName: String,
+    val title: String,
+    val description: String,
+    val costPoints: Int,
+    val status: String,
+    val redeemedBy: String?,
+    val redeemedByName: String?,
+    val redeemedAt: Double?,
+    val fulfilledAt: Double?,
+    val createdAt: Double
+) {
+    val isAvailable: Boolean get() = status == "available"
+    val isRedeemed: Boolean get() = status == "redeemed"
+    val isFulfilled: Boolean get() = status == "fulfilled"
+
+    companion object {
+        fun fromJson(obj: JSONObject): RewardCoupon = RewardCoupon(
+            id = obj.optString("id", ""),
+            coupleId = obj.optString("couple_id", ""),
+            creatorId = obj.optString("creator_id", ""),
+            creatorName = obj.optString("creator_name", ""),
+            title = obj.optString("title", ""),
+            description = obj.optString("description", ""),
+            costPoints = obj.optInt("cost_points", 80),
+            status = obj.optString("status", "available"),
+            redeemedBy = obj.optNullableString("redeemed_by"),
+            redeemedByName = obj.optNullableString("redeemed_by_name"),
+            redeemedAt = obj.optNullableDouble("redeemed_at"),
+            fulfilledAt = obj.optNullableDouble("fulfilled_at"),
+            createdAt = obj.optDouble("created_at", 0.0)
+        )
+    }
+}
+
+data class CoupleSummary(
+    val id: String,
+    val starlightPoints: Int,
+    val treeLevel: Int,
+    val treeStageName: String,
+    val nextLevelPoints: Int,
+    val pairedDays: Int,
+    val todayCombinedMinutes: Int,
+    val coStudyBonusUnlocked: Boolean,
+    val sharedPlanCount: Int? = null,
+    val pendingRewardCount: Int? = null,
+    val totalStarlightEarned: Int? = null
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): CoupleSummary = CoupleSummary(
+            id = obj.optString("id", ""),
+            starlightPoints = obj.optInt("starlight_points", 0),
+            treeLevel = obj.optInt("tree_level", 1),
+            treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
+            nextLevelPoints = obj.optInt("next_level_points", 100),
+            pairedDays = obj.optInt("paired_days", 1),
+            todayCombinedMinutes = obj.optInt("today_combined_minutes", 0),
+            coStudyBonusUnlocked = obj.optBoolean("co_study_bonus_unlocked", false),
+            sharedPlanCount = if (obj.isNull("shared_plan_count")) null else obj.getInt("shared_plan_count"),
+            pendingRewardCount = if (obj.isNull("pending_reward_count")) null else obj.getInt("pending_reward_count"),
+            totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned")
+        )
+    }
+}
+
+data class PartnerSlotSummary(
+    val profile: UserProfile,
+    val todayFocusMinutes: Int,
+    val todayTasksDone: Int,
+    val todayTasksTotal: Int,
+    val streakDays: Int,
+    val activeFocus: FocusSession?,
+    val liveStatusText: String
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): PartnerSlotSummary = PartnerSlotSummary(
+            profile = UserProfile.fromJson(obj.optJSONObject("profile") ?: JSONObject()),
+            todayFocusMinutes = obj.optInt("today_focus_minutes", 0),
+            todayTasksDone = obj.optInt("today_tasks_done", 0),
+            todayTasksTotal = obj.optInt("today_tasks_total", 0),
+            streakDays = obj.optInt("streak_days", 0),
+            activeFocus = obj.optJSONObject("active_focus")?.let { FocusSession.fromJson(it) },
+            liveStatusText = obj.optString("live_status_text", "休息中")
+        )
+    }
+}
+
+data class DailyCard(
+    val date: String,
+    val headline: String,
+    val myMinutes: Int,
+    val partnerMinutes: Int,
+    val combinedMinutes: Int,
+    val myTasksDone: Int,
+    val partnerTasksDone: Int,
+    val highlightText: String
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): DailyCard = DailyCard(
+            date = obj.optString("date", ""),
+            headline = obj.optString("headline", "今日共学日报"),
+            myMinutes = obj.optInt("my_minutes", 0),
+            partnerMinutes = obj.optInt("partner_minutes", 0),
+            combinedMinutes = obj.optInt("combined_minutes", 0),
+            myTasksDone = obj.optInt("my_tasks_done", 0),
+            partnerTasksDone = obj.optInt("partner_tasks_done", 0),
+            highlightText = obj.optString("highlight_text", "")
+        )
+    }
+}
+
+data class CoupleOverview(
+    val date: String,
+    val me: PartnerSlotSummary,
+    val partner: PartnerSlotSummary?,
+    val couple: CoupleSummary?,
+    val unreadNudges: List<NudgeItem>,
+    val dailyCard: DailyCard?
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): CoupleOverview = CoupleOverview(
+            date = obj.optString("date", ""),
+            me = PartnerSlotSummary.fromJson(obj.optJSONObject("me") ?: JSONObject()),
+            partner = obj.optJSONObject("partner")?.let { PartnerSlotSummary.fromJson(it) },
+            couple = obj.optJSONObject("couple")?.let { CoupleSummary.fromJson(it) },
+            unreadNudges = obj.optJSONArray("unread_nudges").toList { NudgeItem.fromJson(it) },
+            dailyCard = obj.optJSONObject("daily_card")?.let { DailyCard.fromJson(it) }
+        )
+    }
+}
+
+data class PlansResponse(
+    val date: String,
+    val myTasks: List<PlanTask>,
+    val partnerTasks: List<PlanTask>,
+    val sharedTasks: List<PlanTask>
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): PlansResponse = PlansResponse(
+            date = obj.optString("date", ""),
+            myTasks = obj.optJSONArray("my_tasks").toList { PlanTask.fromJson(it) },
+            partnerTasks = obj.optJSONArray("partner_tasks").toList { PlanTask.fromJson(it) },
+            sharedTasks = obj.optJSONArray("shared_tasks").toList { PlanTask.fromJson(it) }
+        )
+    }
+}
+
+data class FocusStateResponse(
+    val active: FocusSession?,
+    val partnerActive: FocusSession?,
+    val todaySessions: List<FocusSession>,
+    val todayTotalMinutes: Int,
+    val partnerTodayMinutes: Int
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): FocusStateResponse = FocusStateResponse(
+            active = obj.optJSONObject("active")?.let { FocusSession.fromJson(it) },
+            partnerActive = obj.optJSONObject("partner_active")?.let { FocusSession.fromJson(it) },
+            todaySessions = obj.optJSONArray("today_sessions").toList { FocusSession.fromJson(it) },
+            todayTotalMinutes = obj.optInt("today_total_minutes", 0),
+            partnerTodayMinutes = obj.optInt("partner_today_minutes", 0)
+        )
+    }
+}
+
+data class FocusHistoryDay(
+    val date: String,
+    val myMinutes: Int,
+    val partnerMinutes: Int,
+    val sessionsCount: Int
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): FocusHistoryDay = FocusHistoryDay(
+            date = obj.optString("date", ""),
+            myMinutes = obj.optInt("my_minutes", 0),
+            partnerMinutes = obj.optInt("partner_minutes", 0),
+            sessionsCount = obj.optInt("sessions_count", 0)
+        )
+    }
+}
+
+data class FocusHistoryResponse(
+    val days: List<FocusHistoryDay>,
+    val recentSessions: List<FocusSession>
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): FocusHistoryResponse = FocusHistoryResponse(
+            days = obj.optJSONArray("days").toList { FocusHistoryDay.fromJson(it) },
+            recentSessions = obj.optJSONArray("recent_sessions").toList { FocusSession.fromJson(it) }
+        )
+    }
+}
+
+data class FinishFocusResult(
+    val session: FocusSession,
+    val earnedPoints: Int,
+    val coStudyBonus: Int,
+    val starlightPoints: Int,
+    val treeLevel: Int,
+    val treeStageName: String
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): FinishFocusResult = FinishFocusResult(
+            session = FocusSession.fromJson(obj.optJSONObject("session") ?: JSONObject()),
+            earnedPoints = obj.optInt("earned_points", 0),
+            coStudyBonus = obj.optInt("co_study_bonus", 0),
+            starlightPoints = obj.optInt("starlight_points", 0),
+            treeLevel = obj.optInt("tree_level", 1),
+            treeStageName = obj.optString("tree_stage_name", "嫩芽萌动")
+        )
+    }
+}
+
+data class RewardsResponse(
+    val starlightPoints: Int,
+    val treeLevel: Int,
+    val treeStageName: String,
+    val nextLevelPoints: Int,
+    val rewards: List<RewardCoupon>
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): RewardsResponse = RewardsResponse(
+            starlightPoints = obj.optInt("starlight_points", 0),
+            treeLevel = obj.optInt("tree_level", 1),
+            treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
+            nextLevelPoints = obj.optInt("next_level_points", 100),
+            rewards = obj.optJSONArray("rewards").toList { RewardCoupon.fromJson(it) }
+        )
+    }
+}
+
+data class NudgesResponse(
+    val items: List<NudgeItem>,
+    val unreadCount: Int
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): NudgesResponse = NudgesResponse(
+            items = obj.optJSONArray("items").toList { NudgeItem.fromJson(it) },
+            unreadCount = obj.optInt("unread_count", 0)
+        )
+    }
+}
+
+data class InviteResponse(
+    val code: String,
+    val expiresAt: Double
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): InviteResponse = InviteResponse(
+            code = obj.optString("code", ""),
+            expiresAt = obj.optDouble("expires_at", 0.0)
+        )
+    }
+}
+
+data class AuthResult(
+    val token: String,
+    val user: UserProfile
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): AuthResult = AuthResult(
+            token = obj.optString("token", ""),
+            user = UserProfile.fromJson(obj.optJSONObject("user") ?: JSONObject())
+        )
+    }
+}
+
+data class MeResponse(
+    val user: UserProfile,
+    val couple: CoupleSummary?
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): MeResponse = MeResponse(
+            user = UserProfile.fromJson(obj.optJSONObject("user") ?: JSONObject()),
+            couple = obj.optJSONObject("couple")?.let { CoupleSummary.fromJson(it) }
+        )
+    }
+}
+
+enum class PlanFilter(val label: String) {
+    ALL("全部"),
+    SHARED("共同约定"),
+    MINE("我的计划"),
+    PARTNER("Ta 的计划")
+}
+
+object PlanFiltering {
+    fun filterTasks(
+        plans: PlansResponse?,
+        myUserId: String,
+        filter: PlanFilter
+    ): List<PlanTask> {
+        if (plans == null) return emptyList()
+        val dedupShared = LinkedHashMap<String, PlanTask>()
+        plans.sharedTasks.forEach { dedupShared[it.id] = it }
+        val sharedIds = dedupShared.keys
+
+        return when (filter) {
+            PlanFilter.ALL -> {
+                val combined = LinkedHashMap<String, PlanTask>()
+                plans.sharedTasks.forEach { combined[it.id] = it }
+                plans.myTasks.forEach { combined[it.id] = it }
+                plans.partnerTasks.forEach { combined[it.id] = it }
+                combined.values.toList()
+            }
+            PlanFilter.SHARED -> dedupShared.values.toList()
+            PlanFilter.MINE -> {
+                val combined = LinkedHashMap<String, PlanTask>()
+                plans.myTasks.filter { !it.isShared || it.creatorId == myUserId || it.id !in sharedIds }
+                    .forEach { combined[it.id] = it }
+                plans.sharedTasks.forEach { combined[it.id] = it }
+                combined.values.toList()
+            }
+            PlanFilter.PARTNER -> {
+                plans.partnerTasks
+            }
+        }
+    }
+}
+
+object TimerMath {
+    const val MAX_FREE_SECONDS = 240 * 60
+
+    fun maxSecondsFor(session: FocusSession): Int {
+        return if (session.isPomodoro) {
+            max(60, session.plannedMinutes * 60)
+        } else {
+            MAX_FREE_SECONDS
+        }
+    }
+
+    fun computeLiveElapsedSeconds(
+        session: FocusSession,
+        nowElapsedRealtimeMs: Long,
+        anchorElapsedRealtimeMs: Long,
+        anchorBaseSeconds: Int
+    ): Int {
+        val cap = maxSecondsFor(session)
+        if (!session.isRunning) {
+            return session.elapsedSeconds.coerceIn(0, cap)
+        }
+        val deltaSeconds = max(0L, (nowElapsedRealtimeMs - anchorElapsedRealtimeMs) / 1000L).toInt()
+        return (anchorBaseSeconds + deltaSeconds).coerceIn(0, cap)
+    }
+
+    fun computeRemainingSeconds(session: FocusSession, liveElapsedSeconds: Int): Int {
+        if (!session.isPomodoro) return 0
+        val target = max(60, session.plannedMinutes * 60)
+        return max(0, target - liveElapsedSeconds)
+    }
+
+    fun computeDisplaySeconds(session: FocusSession, liveElapsedSeconds: Int): Int {
+        return if (session.isPomodoro) {
+            computeRemainingSeconds(session, liveElapsedSeconds)
+        } else {
+            liveElapsedSeconds.coerceIn(0, MAX_FREE_SECONDS)
+        }
+    }
+
+    fun isPomodoroReachedZero(session: FocusSession, liveElapsedSeconds: Int): Boolean {
+        return session.isPomodoro && session.isRunning &&
+            session.plannedMinutes > 0 &&
+            liveElapsedSeconds >= session.plannedMinutes * 60
+    }
+
+    fun progressFraction(session: FocusSession, liveElapsedSeconds: Int): Float {
+        return if (session.isPomodoro) {
+            val total = max(1, session.plannedMinutes * 60)
+            (liveElapsedSeconds.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            val cycleSeconds = liveElapsedSeconds % 3600
+            if (liveElapsedSeconds > 0 && cycleSeconds == 0) 1f
+            else (cycleSeconds / 3600f).coerceIn(0f, 1f)
+        }
+    }
+
+    fun formatClock(totalSeconds: Int): String {
+        val safe = max(0, totalSeconds)
+        val hours = safe / 3600
+        val minutes = (safe % 3600) / 60
+        val seconds = safe % 60
+        return if (hours > 0) {
+            "%02d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%02d:%02d".format(minutes, seconds)
+        }
+    }
+}
+
+object EnergyTreeProgression {
+    data class Stage(
+        val level: Int,
+        val name: String,
+        val minPoints: Int,
+        val nextPoints: Int
+    )
+
+    val stages = listOf(
+        Stage(1, "嫩芽萌动", 0, 100),
+        Stage(2, "晨露小苗", 100, 300),
+        Stage(3, "向阳枝桠", 300, 650),
+        Stage(4, "繁花初绽", 650, 1200),
+        Stage(5, "星光树冠", 1200, 2000),
+        Stage(6, "双星守望树", 2000, 2000)
+    )
+
+    fun stageForLevel(level: Int): Stage {
+        return stages.firstOrNull { it.level == level } ?: stages.first()
+    }
+
+    fun stageForPoints(totalEarned: Int): Stage {
+        return stages.lastOrNull { totalEarned >= it.minPoints } ?: stages.first()
+    }
+
+    fun levelProgressFraction(treeLevel: Int, starlightPoints: Int, nextLevelPoints: Int): Float {
+        val currentStage = stageForLevel(treeLevel)
+        if (treeLevel >= 6 || nextLevelPoints <= currentStage.minPoints) return 1f
+        val span = max(1, nextLevelPoints - currentStage.minPoints)
+        val clamped = max(0, starlightPoints - currentStage.minPoints)
+        return min(1f, clamped.toFloat() / span.toFloat())
+    }
+}
+
+object UrlSanitizer {
+    fun sanitize(raw: String, isDebugBuild: Boolean): Result<String> {
+        val trimmed = raw.trim().replace(Regex("/+$"), "")
+        if (trimmed.isBlank()) {
+            return Result.failure(IllegalArgumentException("请输入服务器地址"))
+        }
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+            ?: return Result.failure(IllegalArgumentException("服务器地址格式无效"))
+        val scheme = uri.scheme?.lowercase() ?: ""
+        val host = uri.host?.lowercase() ?: ""
+        val allowedLocal = isDebugBuild && scheme == "http" && host in setOf("10.0.2.2", "127.0.0.1", "localhost")
+        if ((scheme != "https" && !allowedLocal) || host.isBlank() || uri.userInfo != null || uri.query != null || uri.fragment != null) {
+            return Result.failure(
+                IllegalArgumentException(
+                    if (isDebugBuild) "请输入有效的 HTTPS 地址（调试模式允许 10.0.2.2 / localhost）"
+                    else "正式版仅支持安全的 HTTPS 服务器地址"
+                )
+            )
+        }
+        return Result.success(trimmed)
+    }
+}
+
+object NudgeDeduplicator {
+    const val MAX_SEEN = 100
+
+    fun filterUnseen(unread: List<NudgeItem>, seenIds: List<String>): List<NudgeItem> {
+        val seenSet = seenIds.toHashSet()
+        return unread.filter { it.id.isNotBlank() && it.id !in seenSet }
+    }
+
+    fun appendSeen(existing: List<String>, newlySeen: List<String>): List<String> {
+        if (newlySeen.isEmpty()) return existing.takeLast(MAX_SEEN)
+        val ordered = LinkedHashSet<String>(existing.size + newlySeen.size)
+        ordered.addAll(existing)
+        ordered.addAll(newlySeen)
+        val list = ordered.toList()
+        return if (list.size > MAX_SEEN) list.takeLast(MAX_SEEN) else list
+    }
+}
+
+private fun JSONObject.optNullableString(key: String): String? {
+    if (!has(key) || isNull(key)) return null
+    val value = optString(key, "")
+    return value.ifEmpty { null }
+}
+
+private fun JSONObject.optNullableDouble(key: String): Double? {
+    if (!has(key) || isNull(key)) return null
+    return optDouble(key)
+}
+
+private inline fun <T> JSONArray?.toList(mapper: (JSONObject) -> T): List<T> {
+    if (this == null) return emptyList()
+    val list = ArrayList<T>(length())
+    for (i in 0 until length()) {
+        val obj = optJSONObject(i) ?: continue
+        list.add(mapper(obj))
+    }
+    return list
+}

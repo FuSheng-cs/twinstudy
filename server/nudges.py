@@ -1,0 +1,155 @@
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import Field, StringConstraints
+
+from . import db
+from .auth import Conn, Me, Model
+
+router = APIRouter(prefix="/api/v1")
+NUDGE = """SELECT n.*,u.display_name AS sender_name,u.avatar_emoji AS sender_avatar
+           FROM nudges n JOIN users u ON n.sender_id=u.id"""
+REWARD = """SELECT r.*,c.display_name AS creator_name,b.display_name AS redeemed_by_name
+            FROM rewards r JOIN users c ON r.creator_id=c.id LEFT JOIN users b ON r.redeemed_by=b.id"""
+
+
+class NewNudge(Model):
+    kind: Literal["nudge", "cheer", "remind"]
+    preset_key: str | None = None
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class Ack(Model):
+    reply: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] = ""
+
+
+class NewReward(Model):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    description: str = Field(default="", max_length=120)
+    cost_points: int = Field(ge=10, le=5000)
+
+
+def require_pair(me):
+    if not me["couple_id"]:
+        raise HTTPException(409, "请先与学习伙伴配对")
+
+
+def nudge_row(conn, nid):
+    row = conn.execute(NUDGE + " WHERE n.id=?", (nid,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "互动消息不存在")
+    return dict(row)
+
+
+def inbox(conn, me, unread_only, limit=None):
+    query = NUDGE + " WHERE n.couple_id=?"
+    args = [me["couple_id"]]
+    if unread_only:
+        query += " AND n.receiver_id=? AND n.read_at IS NULL"
+        args.append(me["id"])
+    query += " ORDER BY n.created_at DESC,n.id"
+    if limit is not None:
+        query += " LIMIT ?"
+        args.append(limit)
+    return [dict(row) for row in conn.execute(query, args)]
+
+
+@router.get("/nudges")
+def list_nudges(conn: Conn, me: Me, limit: Annotated[int, Query(ge=1, le=100)] = 30,
+                unread_only: bool = False):
+    count = conn.execute(
+        "SELECT COUNT(*) FROM nudges WHERE couple_id=? AND receiver_id=? AND read_at IS NULL",
+        (me["couple_id"], me["id"]),
+    ).fetchone()[0]
+    return {"items": inbox(conn, me, unread_only, limit), "unread_count": count}
+
+
+@router.post("/nudges", status_code=201)
+def send(data: NewNudge, conn: Conn, me: Me):
+    require_pair(me)
+    now = db.now()
+    last = conn.execute("SELECT MAX(created_at) FROM nudges WHERE sender_id=?", (me["id"],)).fetchone()[0]
+    if last is not None and now - last < 15:
+        raise HTTPException(429, "互动太频繁，请稍后再试")
+    nid = db.new_id()
+    conn.execute(
+        """INSERT INTO nudges(id,couple_id,sender_id,receiver_id,kind,preset_key,message,created_at)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (nid, me["couple_id"], me["id"], db.partner(conn, me)["id"], data.kind, data.preset_key,
+         data.message, now),
+    )
+    return {"nudge": nudge_row(conn, nid)}
+
+
+@router.post("/nudges/{nudge_id}/ack")
+def acknowledge(nudge_id: str, conn: Conn, me: Me, data: Ack | None = None):
+    nudge = nudge_row(conn, nudge_id)
+    if nudge["couple_id"] != me["couple_id"] or nudge["receiver_id"] != me["id"]:
+        raise HTTPException(403, "只有当前配对的接收者可以回复")
+    conn.execute(
+        """UPDATE nudges SET read_at=COALESCE(read_at,?),
+           ack_reply=COALESCE(NULLIF(?,''),ack_reply) WHERE id=?""",
+        (db.now(), data.reply if data else "", nudge_id),
+    )
+    return {"nudge": nudge_row(conn, nudge_id)}
+
+
+def reward_row(conn, me, rid):
+    row = conn.execute(REWARD + " WHERE r.id=?", (rid,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "约定券不存在")
+    if row["couple_id"] != me["couple_id"]:
+        raise HTTPException(403, "无权操作此约定券")
+    return dict(row)
+
+
+@router.get("/rewards")
+def rewards(conn: Conn, me: Me):
+    rows = conn.execute(REWARD + " WHERE r.couple_id=? ORDER BY r.created_at DESC,r.id", (me["couple_id"],))
+    return {**db.growth(conn, me["couple_id"]), "rewards": [dict(row) for row in rows]}
+
+
+@router.post("/rewards", status_code=201)
+def create_reward(data: NewReward, conn: Conn, me: Me):
+    require_pair(me)
+    rid = db.new_id()
+    conn.execute(
+        """INSERT INTO rewards(id,couple_id,creator_id,title,description,cost_points,created_at)
+           VALUES (?,?,?,?,?,?,?)""",
+        (rid, me["couple_id"], me["id"], data.title, data.description, data.cost_points, db.now()),
+    )
+    return {"reward": reward_row(conn, me, rid)}
+
+
+@router.post("/rewards/{reward_id}/redeem")
+def redeem(reward_id: str, conn: Conn, me: Me):
+    reward = reward_row(conn, me, reward_id)
+    if reward["status"] != "available":
+        raise HTTPException(409, "约定券已被兑换")
+    cost = reward["cost_points"]
+    debit = conn.execute(
+        "UPDATE couples SET starlight_points=starlight_points-? WHERE id=? AND starlight_points>=?",
+        (cost, me["couple_id"], cost),
+    )
+    if debit.rowcount == 0:
+        raise HTTPException(409, "星光点数不足")
+    changed = conn.execute(
+        """UPDATE rewards SET status='redeemed',redeemed_by=?,redeemed_at=?
+           WHERE id=? AND status='available'""", (me["id"], db.now(), reward_id),
+    )
+    if changed.rowcount == 0:
+        raise HTTPException(409, "约定券已被兑换")
+    return {"reward": reward_row(conn, me, reward_id),
+            "starlight_points": db.growth(conn, me["couple_id"])["starlight_points"]}
+
+
+@router.post("/rewards/{reward_id}/fulfill")
+def fulfill(reward_id: str, conn: Conn, me: Me):
+    reward_row(conn, me, reward_id)
+    changed = conn.execute(
+        "UPDATE rewards SET status='fulfilled',fulfilled_at=? WHERE id=? AND status='redeemed'",
+        (db.now(), reward_id),
+    )
+    if changed.rowcount == 0:
+        raise HTTPException(409, "只能履行已兑换的约定券")
+    return {"reward": reward_row(conn, me, reward_id)}

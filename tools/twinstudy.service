@@ -1,0 +1,20 @@
+[Unit]
+Description=TwinStudy co-study companion backend
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/twinstudy/current
+Environment=TWINSTUDY_DB=%h/twinstudy/data/twinstudy.db
+Environment=TWINSTUDY_TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/twinstudy/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 47870 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=4
+UMask=0077
+NoNewPrivileges=true
+MemoryMax=350M
+CPUQuota=60%
+
+[Install]
+WantedBy=default.target
