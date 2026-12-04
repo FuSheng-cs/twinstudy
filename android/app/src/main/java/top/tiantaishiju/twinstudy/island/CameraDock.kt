@@ -20,7 +20,8 @@ data class CameraDock(val xOffset: Int, val top: Int, val height: Int, val gap: 
                       wide: Boolean = false): CameraDock? {
             val holeWidth = right - left
             val holeHeight = bottom - top
-            if (holeWidth <= 0 || holeHeight <= 0 || screenWidth <= 0) return null
+            if (holeWidth <= 0 || holeHeight <= 0 || screenWidth <= 0 || density <= 0f) return null
+            if (holeWidth > screenWidth / 3 || top > 24 * density || holeHeight > 64 * density) return null
             val centre = (left + right) / 2
             if (abs(centre - screenWidth / 2) > screenWidth / 5) return null
             fun dp(value: Int) = (density * value).roundToInt()
@@ -42,7 +43,11 @@ data class CameraDock(val xOffset: Int, val top: Int, val height: Int, val gap: 
             val wm = context.getSystemService(WindowManager::class.java)
             val metrics = if (Build.VERSION.SDK_INT >= 30) runCatching { wm.currentWindowMetrics }.getOrNull() else null
             val rootInsets: WindowInsets? = view?.rootWindowInsets
-            val bounds: Rect = (metrics?.windowInsets?.displayCutout ?: rootInsets?.displayCutout)
+            // An inset for the app window is authoritative in split-screen and letterboxed activities.
+            val cutout = if (context is android.app.Activity && view?.isAttachedToWindow == true) {
+                rootInsets?.displayCutout
+            } else metrics?.windowInsets?.displayCutout ?: rootInsets?.displayCutout
+            val bounds: Rect = cutout
                 ?.boundingRects?.filter { it.top < context.resources.displayMetrics.heightPixels / 8 }
                 ?.minByOrNull { it.top } ?: return null
             val dm = context.resources.displayMetrics

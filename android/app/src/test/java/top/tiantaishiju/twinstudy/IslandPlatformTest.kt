@@ -135,6 +135,13 @@ class IslandPlatformTest {
     }
 
     @Test
+    fun wideNotchesAndOffscreenCameraBoundsUseTheInsetFallback() {
+        assertEquals(null, CameraDock.calculate(720, 2f, 180, 0, 540, 90))
+        assertEquals(null, CameraDock.calculate(720, 2f, 345, 120, 375, 150))
+        assertEquals(null, CameraDock.calculate(720, 2f, 345, 0, 375, 230))
+    }
+
+    @Test
     fun floatingTopClearanceAndPillWidthRespectPresetAndVendorDefaults() {
         val density = 3f
         val vivoTop = IslandFormatter.computeFloatingTopY(CutoutPreset.VIVO_PUNCH, 0, density, DeviceVendor.OTHER)

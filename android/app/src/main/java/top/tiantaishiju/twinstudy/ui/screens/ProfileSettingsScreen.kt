@@ -382,7 +382,7 @@ fun ProfileSettingsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "针对 vivo 原子岛与荣耀灵动胶囊优化专注计时上岛",
+                                text = "管理系统实况通知和应用的开孔胶囊",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -437,7 +437,7 @@ fun ProfileSettingsScreen(
                                 )
                                 if (romInfo.supportsNativeLiveUpdates && islandDiagnostics.lastNotificationPromotable == true) {
                                     IslandStatusBadge(
-                                        label = "实况格式自检通过 ✓",
+                                        label = "通知格式符合实况条件",
                                         ok = true
                                     )
                                 }
@@ -516,7 +516,7 @@ fun ProfileSettingsScreen(
                                 }
                             }
 
-                            if (romInfo.isVivo) {
+                            if (romInfo.isVivo && BuildConfig.VIVO_ATOMIC_SCENE.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -530,7 +530,7 @@ fun ProfileSettingsScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "附带 OriginOS 6 SuperX 结构化协议；个人签名包受厂商白名单限制，不支持时安全回退",
+                                            text = "为已开通的 vivo 服务场景提交原子通知卡片",
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                     }
@@ -568,7 +568,7 @@ fun ProfileSettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 TwinSecondaryButton(
-                                    text = if (romInfo.supportsNativeLiveUpdates) "实况上岛设置" else "通知频道设置",
+                                    text = if (romInfo.supportsNativeLiveUpdates) "系统实况设置" else "通知频道设置",
                                     onClick = {
                                         if (romInfo.supportsNativeLiveUpdates) {
                                             IslandSettingsNavigator.openPromotedNotificationSettings(context)

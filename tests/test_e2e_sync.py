@@ -50,7 +50,7 @@ def test_two_user_journey(api, register, login, plan, start, clock):
 
 def test_health_headers_and_protected_routes(client, api):
     health = client.get("/healthz")
-    assert health.json() == {"ok": True, "service": "twinstudy", "version": "1.2.1", "db_ok": True}
+    assert health.json() == {"ok": True, "service": "twinstudy", "version": "1.2.2", "db_ok": True}
     assert health.headers["content-type"] == "application/json; charset=utf-8"
     assert health.headers["x-content-type-options"] == "nosniff"
     for path in ("/me", "/couple/overview", "/plans", "/focus/state", "/focus/history", "/nudges", "/rewards"):

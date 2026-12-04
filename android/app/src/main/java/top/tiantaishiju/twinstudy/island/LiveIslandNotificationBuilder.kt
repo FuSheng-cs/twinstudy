@@ -9,8 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
-import org.json.JSONArray
-import org.json.JSONObject
+import top.tiantaishiju.twinstudy.BuildConfig
 import top.tiantaishiju.twinstudy.R
 
 data class BuiltIslandNotification(
@@ -19,12 +18,7 @@ data class BuiltIslandNotification(
     val vivoSuperxAttached: Boolean
 )
 
-/**
- * Builds ongoing study timer notifications tailored for:
- * 1. Android 16 (API 36+) Live Updates -> powers vivo OriginOS 6 原子岛 & Honor MagicOS 10 灵动胶囊 natively.
- * 2. vivo OriginOS optional SuperX metadata bridge (with automatic safety fallback if it affects API 36 promotability).
- * 3. Android 14/15 high-visibility silent Chronometer + Progress foreground card with direct island quick actions.
- */
+/** Android live timer notification with optional, vendor-approved local OriginOS templates. */
 object LiveIslandNotificationBuilder {
 
     const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
@@ -144,7 +138,7 @@ object LiveIslandNotificationBuilder {
 
             val builder = Notification.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_notification_leaf)
-                .setContentTitle(IslandFormatter.contentTitle(payload))
+                .setContentTitle(if (payload.isPreview) "专注预览" else payload.subject)
                 .setContentText(IslandFormatter.contentText(payload))
                 .setSubText(IslandFormatter.subText(payload))
                 .setOngoing(true)
@@ -157,7 +151,7 @@ object LiveIslandNotificationBuilder {
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentIntent(openAppIntent)
                 .setStyle(progressStyle)
-                .setShortCriticalText(IslandFormatter.shortCriticalText(payload))
+                .setShortCriticalText(if (payload.isPaused) "暂停" else null)
                 .addExtras(extras)
 
             if (payload.isRunning) {
@@ -240,7 +234,7 @@ object LiveIslandNotificationBuilder {
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_leaf)
-            .setContentTitle(IslandFormatter.contentTitle(payload))
+            .setContentTitle(if (payload.isPreview) "专注预览" else payload.subject)
             .setContentText(IslandFormatter.contentText(payload))
             .setSubText(IslandFormatter.subText(payload))
             .setOngoing(true)
@@ -317,7 +311,7 @@ object LiveIslandNotificationBuilder {
         val extras = Bundle().apply {
             putInt("notification.superx.operation", 2)
             putBoolean("notification.superx.showNotify", false)
-            putInt("notification.superx.changeRecord", changeSequence)
+            putInt("notification.superx.changedRecord", changeSequence)
             putInt("notification.superx.keepDuration", 0)
         }
         return NotificationCompat.Builder(context, channelId)
@@ -337,61 +331,71 @@ object LiveIslandNotificationBuilder {
         operation: Int,
         changeSequence: Int
     ): Bundle {
-        val accentHex = when {
-            payload.isPaused -> "#FFC98A2C"
-            payload.isCoStudying -> "#FFD96B52"
-            else -> "#FF2F6F5E"
+        val scene = BuildConfig.VIVO_ATOMIC_SCENE
+        if (scene.isBlank()) return Bundle()
+        val icon = Icon.createWithResource(context, R.drawable.ic_notification_leaf)
+        val status = when {
+            payload.isPaused -> "已暂停"
+            payload.isCoStudying -> "同频专注"
+            else -> "专注中"
         }
-        val shortChip = IslandFormatter.shortCriticalText(payload)
-        val leftText = if (payload.isCoStudying) "同频" else payload.subject.take(4)
-
-        val capsuleJson = JSONObject().apply {
-            put("type", 3)
-            put("status", if (payload.isRunning) 1 else 2)
-            put("bgColor", accentHex)
-            put("remind", false)
-            put("title", payload.subject.take(6))
-            put("content", shortChip)
+        val accent = when {
+            payload.isPaused -> COLOR_AMBER_INT
+            payload.isCoStudying -> COLOR_CORAL_INT
+            else -> COLOR_SAGE_INT
         }
-        val islandJson = JSONObject().apply {
-            put("leftTemplate", 1)
-            put("rightTemplate", 1)
-            put(
-                "leftInfo",
-                JSONObject().apply {
-                    put("text", leftText)
-                    put("textColor", "#FFFFFF")
-                }
-            )
-            put(
-                "rightInfo",
-                JSONObject().apply {
-                    put("text", shortChip)
-                    put("textColor", "#FFFFFF")
-                    put("waveColor", JSONArray().put(accentHex))
-                }
-            )
+        val minutes = if (payload.isPomodoro) (payload.remainingSeconds + 59) / 60 else payload.liveElapsedSeconds / 60
+        val time = if (payload.isPaused) "暂停" else "${minutes}分"
+        val base = Bundle().apply {
+            putParcelable("notification.superx.baseInfos.icon", icon)
+            putCharSequence("notification.superx.baseInfos.title", payload.subject)
+            putCharSequence("notification.superx.baseInfos.content", status)
         }
-
-        val baseInfos = Bundle().apply {
-            putCharSequence("notification.superx.baseInfos.title", IslandFormatter.contentTitle(payload))
-            putCharSequence("notification.superx.baseInfos.content", IslandFormatter.contentText(payload))
+        val card = Bundle().apply {
+            putString("notification.superx.infos.describe", if (payload.isPomodoro) "剩余时间" else "已专注")
+            putString("notification.superx.infos.coreInfo", time)
+            putParcelable("notification.superx.infos.image", icon)
         }
-
-        // Keep standard OriginOS hint extras without setting islandNotify=true or vendor-reserved
-        // scene keys, so VivoSuperXCoordinator never hides our Android 16 ProgressStyle shade card.
+        val small = Bundle().apply {
+            putParcelable("notification.superx.shortInfos.image", icon)
+            putParcelable("notification.superx.shortInfos.imageClickResp", openAppIntent)
+            putString("notification.superx.shortInfos.describeShort", payload.subject)
+            putString("notification.superx.shortInfos.coreInfoShort", time)
+        }
+        val capsule = Bundle().apply {
+            putInt("notification.superx.capsule.state", 1)
+            putParcelable("notification.superx.capsule.icon", icon)
+            putString("notification.superx.capsule.content", time)
+        }
+        val island = Bundle().apply {
+            putInt("island.superx.leftTemplate", 1)
+            putBundle("island.superx.leftInfo", Bundle().apply {
+                putParcelable("island.superx.leftInfo.icon", icon)
+                putCharSequence("island.superx.leftInfo.content", time)
+            })
+            putInt("island.superx.rightTemplate", 2)
+            putBundle("island.superx.rightInfo", Bundle().apply {
+                putInt("island.superx.rightInfo.progressValue", payload.progressPermille / 10)
+                putInt("island.superx.rightInfo.progressColor", accent)
+                putInt("island.superx.rightInfo.progressState", 0)
+            })
+            putInt("island.superx.islandClick", 0)
+            putInt("island.superx.template", 1)
+            putParcelable("island.superx.clickResp", openAppIntent)
+        }
         return Bundle().apply {
-            putInt("notification.superx.operation", operation.coerceIn(0, 2))
+            putString("notification.superx.scene", scene)
+            putInt("notification.superx.operation", operation)
+            putInt("notification.superx.changedRecord", changeSequence)
             putBoolean("notification.superx.showNotify", true)
-            putInt("notification.superx.template", 2)
-            putString("notification.superx.scene", "STUDY_FOCUS")
-            putInt("notification.superx.changeRecord", changeSequence)
+            putBoolean("notification.superx.sound", false)
+            putInt("notification.superx.template", 1)
             putParcelable("notification.superx.clickResp", openAppIntent)
-            putBundle("notification.superx.baseInfos", baseInfos)
-            putString("notification.superx.capsuleData", capsuleJson.toString())
-            putString("notification.superx.islandData", islandJson.toString())
-            putInt("notification.superx.progress", payload.progressPermille / 10)
-            putInt("notification.superx.accentColor", Color.parseColor(accentHex))
+            putBundle("notification.superx.baseInfos", base)
+            putBundle("notification.superx.infos", card)
+            putBundle("notification.superx.shortInfos", small)
+            putBundle("notification.superx.capsule", capsule)
+            putBundle("notification.superx.island", island)
         }
     }
 }

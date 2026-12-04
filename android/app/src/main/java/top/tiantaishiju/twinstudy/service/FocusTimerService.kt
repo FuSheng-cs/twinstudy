@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import top.tiantaishiju.twinstudy.BuildConfig
 import top.tiantaishiju.twinstudy.MainActivity
 import top.tiantaishiju.twinstudy.R
 import top.tiantaishiju.twinstudy.TwinStudyApp
@@ -343,7 +344,7 @@ class FocusTimerService : Service() {
             if (payload.isPreview) ACTION_STOP_PREVIEW else ACTION_FINISH_NOW,
             202
         ),
-        attachVivoSuperx = romInfo.isVivo && sessionStore.isVivoSuperxEnabled(),
+        attachVivoSuperx = romInfo.isVivo && BuildConfig.VIVO_ATOMIC_SCENE.isNotBlank() && sessionStore.isVivoSuperxEnabled(),
         vivoOperation = operation,
         changeSequence = ++changeSequence
     ).also { built ->
@@ -395,7 +396,7 @@ class FocusTimerService : Service() {
 
     private fun emitVivoSuperxDismissIfNeeded() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (hasMountedIsland && romInfo.isVivo && sessionStore.isVivoSuperxEnabled() && canPostNotifications(this)) {
+        if (hasMountedIsland && romInfo.isVivo && BuildConfig.VIVO_ATOMIC_SCENE.isNotBlank() && sessionStore.isVivoSuperxEnabled() && canPostNotifications(this)) {
             runCatching {
                 val dismissNotif = LiveIslandNotificationBuilder.buildVivoDismissNotification(
                     context = this,
@@ -412,8 +413,8 @@ class FocusTimerService : Service() {
     }
 
     private fun notificationSignature(payload: LiveIslandPayload): String {
-        val partnerTag = payload.partnerSubject ?: ""
-        return "${payload.sessionId}|${payload.status}|${payload.displaySeconds}|${payload.progressPermille / 5}|$partnerTag|${payload.isPreview}"
+        // Android counts seconds in SystemUI. Repost only to advance progress or change state.
+        return "${payload.sessionId}|${payload.status}|${payload.liveElapsedSeconds / 10}|${payload.subject}|${payload.partnerName}|${payload.partnerSubject}"
     }
 
     private fun stopPreviewAndExit() {

@@ -164,20 +164,12 @@ fun TwinTopBar(
     modifier: Modifier = Modifier,
     trailing: @Composable (() -> Unit)? = null
 ) {
-    val topInsetConsumed = LocalTopSafeInsetConsumed.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(TwinColors.BgCanvas)
-            .then(
-                if (topInsetConsumed) {
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
-                } else {
-                    Modifier
-                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
-                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
-                }
-            ),
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

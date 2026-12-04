@@ -32,7 +32,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,8 +55,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.service.FocusTimerService
+import top.tiantaishiju.twinstudy.ui.components.rememberCameraDock
 import top.tiantaishiju.twinstudy.ui.components.InAppTwinIsland
-import top.tiantaishiju.twinstudy.ui.components.LocalTopSafeInsetConsumed
 import top.tiantaishiju.twinstudy.ui.screens.FocusRoomScreen
 import top.tiantaishiju.twinstudy.ui.screens.HomeDashboardScreen
 import top.tiantaishiju.twinstudy.ui.screens.NudgeInteractScreen
@@ -223,13 +222,62 @@ fun TwinStudyRoot(
                 }
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(TwinColors.BgCanvas)
                     .padding(innerPadding)
             ) {
-                if (!isOnFocusTab || previewPayload != null) {
+                val camera = rememberCameraDock(uiState.cutoutPreset)
+                NavHost(
+                    modifier = Modifier.padding(top = if (showInAppIsland && camera == null) 48.dp else 0.dp),
+                    navController = navController,
+                    startDestination = MainTab.Home.route,
+                    enterTransition = { fadeIn(tween(180)) },
+                    exitTransition = { fadeOut(tween(100)) }
+                ) {
+                    composable(MainTab.Home.route) {
+                        HomeDashboardScreen(
+                            openPairing = openPairing,
+                            onPairingOpened = { openPairing = false },
+                            uiState = uiState,
+                            repository = repository,
+                            onJumpToFocus = { planId ->
+                                if (activeSession?.isActive == true) {
+                                    repository.showSnackbar("已有一轮专注，结束后可带入新计划")
+                                } else {
+                                    pendingPlanId = planId
+                                }
+                                navigateToTab(MainTab.Focus.route)
+                            }
+                        )
+                    }
+                    composable(MainTab.Focus.route) {
+                        FocusRoomScreen(
+                            uiState = uiState,
+                            repository = repository,
+                            initialPlanId = pendingPlanId,
+                            onConsumeInitialPlan = { pendingPlanId = null }
+                        )
+                    }
+                    composable(MainTab.Interact.route) {
+                        NudgeInteractScreen(
+                            uiState = uiState,
+                            repository = repository,
+                            onOpenPairing = {
+                                openPairing = true
+                                navigateToTab(MainTab.Home.route)
+                            }
+                        )
+                    }
+                    composable(MainTab.Profile.route) {
+                        ProfileSettingsScreen(
+                            uiState = uiState,
+                            repository = repository
+                        )
+                    }
+                }
+                if (showInAppIsland) {
                     InAppTwinIsland(
                         activeSession = if (isOnFocusTab) null else activeSession,
                         liveElapsedSeconds = uiState.liveElapsedSeconds,
@@ -239,67 +287,13 @@ fun TwinStudyRoot(
                         isBusy = uiState.isFocusBusy,
                         onTogglePause = { scope.launch { repository.pauseOrResumeFocus() } },
                         onOpenFocusRoom = { navigateToTab(MainTab.Focus.route) },
-                        cutoutPreset = uiState.cutoutPreset,
+                        onFinish = { scope.launch { repository.finishFocusSession() } },
+                        dock = camera,
                         previewPayload = previewPayload,
                         onStopPreview = { repository.stopIslandPreview() }
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    CompositionLocalProvider(LocalTopSafeInsetConsumed provides showInAppIsland) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = MainTab.Home.route,
-                            enterTransition = { fadeIn(tween(180)) },
-                            exitTransition = { fadeOut(tween(100)) }
-                        ) {
-                            composable(MainTab.Home.route) {
-                                HomeDashboardScreen(
-                                    openPairing = openPairing,
-                                    onPairingOpened = { openPairing = false },
-                                    uiState = uiState,
-                                    repository = repository,
-                                    onJumpToFocus = { planId ->
-                                        if (activeSession?.isActive == true) {
-                                            repository.showSnackbar("已有一轮专注，结束后可带入新计划")
-                                        } else {
-                                            pendingPlanId = planId
-                                        }
-                                        navigateToTab(MainTab.Focus.route)
-                                    }
-                                )
-                            }
-                            composable(MainTab.Focus.route) {
-                                FocusRoomScreen(
-                                    uiState = uiState,
-                                    repository = repository,
-                                    initialPlanId = pendingPlanId,
-                                    onConsumeInitialPlan = { pendingPlanId = null }
-                                )
-                            }
-                            composable(MainTab.Interact.route) {
-                                NudgeInteractScreen(
-                                    uiState = uiState,
-                                    repository = repository,
-                                    onOpenPairing = {
-                                        openPairing = true
-                                        navigateToTab(MainTab.Home.route)
-                                    }
-                                )
-                            }
-                            composable(MainTab.Profile.route) {
-                                ProfileSettingsScreen(
-                                    uiState = uiState,
-                                    repository = repository
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }
