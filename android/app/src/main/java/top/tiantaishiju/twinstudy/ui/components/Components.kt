@@ -578,7 +578,8 @@ fun TwinChip(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     selectedContainer: Color = TwinColors.InkPrimary,
-    selectedContent: Color = Color.White
+    selectedContent: Color = Color.White,
+    horizontalPadding: Dp = 14.dp
 ) {
     val container by animateColorAsState(
         if (selected) selectedContainer else Color.Transparent,
@@ -604,7 +605,7 @@ fun TwinChip(
         border = if (selected) null else BorderStroke(1.dp, TwinColors.BorderStrong.copy(alpha = if (enabled) 1f else 0.5f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {

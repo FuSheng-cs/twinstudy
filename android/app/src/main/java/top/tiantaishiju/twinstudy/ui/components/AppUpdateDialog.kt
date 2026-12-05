@@ -8,13 +8,15 @@ import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -41,6 +45,8 @@ import top.tiantaishiju.twinstudy.data.UpdateCheck
 import top.tiantaishiju.twinstudy.data.UpdateDownloadStatus
 import top.tiantaishiju.twinstudy.data.UpdateDownloads
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
+import top.tiantaishiju.twinstudy.ui.theme.TwinShapes
+import top.tiantaishiju.twinstudy.ui.theme.TwinSpace
 
 @Composable
 internal fun AppUpdateDialog(onDismiss: () -> Unit) {
@@ -72,51 +78,109 @@ internal fun AppUpdateDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TwinColors.SurfaceCard,
-        title = { Text("应用更新") },
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("应用更新", style = MaterialTheme.typography.titleLarge, color = TwinColors.InkPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("当前版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)) {
+                Text(
+                    "当前版本 v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = TwinColors.InkTertiary
+                )
                 Column(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
                 ) {
                     when (val checked = result) {
                         null -> {
-                            Text("正在检查更新…")
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text("正在检查更新…", style = MaterialTheme.typography.bodyMedium, color = TwinColors.InkSecondary)
+                            Spacer(Modifier.height(2.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(TwinShapes.pill),
+                                color = TwinColors.SagePrimary,
+                                trackColor = TwinColors.SurfaceSunken,
+                                strokeCap = StrokeCap.Round
+                            )
                         }
-                        UpdateCheck.Current -> Text("当前已是最新版本。")
-                        is UpdateCheck.Unavailable -> Text(checked.message)
+                        UpdateCheck.Current -> Text(
+                            "当前已是最新版本。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TwinColors.InkPrimary
+                        )
+                        is UpdateCheck.Unavailable -> Text(
+                            checked.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TwinColors.InkSecondary
+                        )
                         is UpdateCheck.Available -> {
                             val size = Formatter.formatShortFileSize(context, checked.apk.sizeBytes)
-                            Text("发现新版本 ${checked.apk.tag} · $size", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "新版本 ${checked.apk.tag} · $size",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TwinColors.InkPrimary
+                            )
                             when (downloadStatus) {
-                                UpdateDownloadStatus.NOT_STARTED -> Text("下载完成后，可从系统下载记录打开 APK 安装。")
+                                UpdateDownloadStatus.NOT_STARTED -> Text(
+                                    "下载完成后，可从系统下载记录打开 APK 安装。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TwinColors.InkSecondary
+                                )
                                 UpdateDownloadStatus.DOWNLOADING -> {
-                                    Text("APK 下载中…")
-                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("正在下载安装包…", style = MaterialTheme.typography.bodyMedium, color = TwinColors.InkSecondary)
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(TwinShapes.pill),
+                                        color = TwinColors.SagePrimary,
+                                        trackColor = TwinColors.SurfaceSunken,
+                                        strokeCap = StrokeCap.Round
+                                    )
                                 }
-                                UpdateDownloadStatus.READY -> Text("已下载到「下载」文件夹。")
-                                UpdateDownloadStatus.FAILED -> Text("下载失败，请重试或从发布页下载。")
+                                UpdateDownloadStatus.READY -> Text(
+                                    "已下载至「下载」文件夹。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TwinColors.SagePrimary
+                                )
+                                UpdateDownloadStatus.FAILED -> Text(
+                                    "下载未完成，可以重试或前往发布页下载。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TwinColors.ErrorRed
+                                )
                             }
                         }
                     }
-                    actionError?.let { Text(it, color = TwinColors.ErrorRed) }
+                    actionError?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = TwinColors.ErrorRed)
+                    }
                 }
                 if (apk != null) {
-                    TextButton(onClick = {
-                        if (!openExternal(context, Intent(Intent.ACTION_VIEW, Uri.parse(apk.notesUrl)))) {
-                            actionError = "无法打开浏览器，请在 GitHub 查看双影共学的发布页。"
+                    TwinTextButton(
+                        text = "查看 GitHub 发布页",
+                        color = TwinColors.InkSecondary,
+                        modifier = Modifier.offset(x = (-12).dp),
+                        onClick = {
+                            if (!openExternal(context, Intent(Intent.ACTION_VIEW, Uri.parse(apk.notesUrl)))) {
+                                actionError = "无法打开浏览器，请在 GitHub 查看双影共学的发布页。"
+                            }
                         }
-                    }) { Text("查看 GitHub 发布页") }
+                    )
                 }
             }
         },
         confirmButton = {
             if (result is UpdateCheck.Unavailable) {
-                TextButton(onClick = { checkAttempt++ }) { Text("重试") }
+                TwinTextButton(text = "重试", onClick = { checkAttempt++ })
             } else if (apk != null) {
-                Button(
+                TwinTextButton(
+                    text = when (downloadStatus) {
+                        UpdateDownloadStatus.READY -> "立即安装"
+                        UpdateDownloadStatus.FAILED -> "重试下载"
+                        UpdateDownloadStatus.DOWNLOADING -> "下载中"
+                        UpdateDownloadStatus.NOT_STARTED -> "下载 APK"
+                    },
                     enabled = !startingDownload && downloadStatus != UpdateDownloadStatus.DOWNLOADING,
                     onClick = {
                         actionError = null
@@ -155,17 +219,10 @@ internal fun AppUpdateDialog(onDismiss: () -> Unit) {
                             }
                         }
                     }
-                ) {
-                    Text(when (downloadStatus) {
-                        UpdateDownloadStatus.READY -> "立即安装"
-                        UpdateDownloadStatus.FAILED -> "重试下载"
-                        UpdateDownloadStatus.DOWNLOADING -> "下载中"
-                        UpdateDownloadStatus.NOT_STARTED -> "下载 APK"
-                    })
-                }
+                )
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+        dismissButton = { TwinTextButton(text = "关闭", color = TwinColors.InkSecondary, onClick = onDismiss) }
     )
 }
 

@@ -2,7 +2,12 @@ package top.tiantaishiju.twinstudy.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -28,24 +35,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,8 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -70,10 +76,17 @@ import top.tiantaishiju.twinstudy.data.AppUiState
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.data.TwinConstants
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
+import top.tiantaishiju.twinstudy.ui.components.TwinDivider
 import top.tiantaishiju.twinstudy.ui.components.TwinErrorBanner
+import top.tiantaishiju.twinstudy.ui.components.TwinOverline
 import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
+import top.tiantaishiju.twinstudy.ui.components.TwinSegmentedControl
+import top.tiantaishiju.twinstudy.ui.components.TwinTextButton
+import top.tiantaishiju.twinstudy.ui.components.TwinTextField
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
+import top.tiantaishiju.twinstudy.ui.theme.TwinMotion
+import top.tiantaishiju.twinstudy.ui.theme.TwinSpace
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,113 +147,79 @@ fun OnboardingScreen(
             .imePadding()
             .navigationBarsPadding()
             .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = TwinSpace.page, vertical = TwinSpace.xl),
+        horizontalAlignment = Alignment.Start
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(Modifier.height(TwinSpace.md))
 
-        // Cozy brand mark
-        Surface(
-            shape = CircleShape,
-            color = TwinColors.SageContainer,
-            modifier = Modifier.size(68.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(text = "🌱✨", fontSize = 26.sp)
-            }
-        }
-        Spacer(modifier = Modifier.height(12.dp))
+        TwinBrandMark(modifier = Modifier.size(56.dp))
+        Spacer(Modifier.height(TwinSpace.lg))
+        TwinOverline(text = "TWINSTUDY")
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "双影共学 · TwinStudy",
-            style = MaterialTheme.typography.headlineMedium,
-            fontSize = 24.sp
+            text = "双影共学",
+            style = MaterialTheme.typography.headlineLarge,
+            color = TwinColors.InkPrimary
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = "把两个人的自习室、计划与微光连在一起",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodyMedium,
+            color = TwinColors.InkSecondary
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(Modifier.height(TwinSpace.xl))
 
         val displayError = localError ?: uiState.authNotice
-        AnimatedVisibility(visible = !displayError.isNullOrBlank()) {
+        AnimatedVisibility(
+            visible = !displayError.isNullOrBlank(),
+            enter = fadeIn(TwinMotion.standard()) + expandVertically(TwinMotion.standard()),
+            exit = fadeOut(TwinMotion.exit()) + shrinkVertically(TwinMotion.exit())
+        ) {
             Column {
                 TwinErrorBanner(message = displayError.orEmpty())
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(Modifier.height(TwinSpace.sm))
             }
         }
 
-        TwinCard(modifier = Modifier.animateContentSize()) {
-            // 2-tab switch
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = TwinColors.SurfaceMuted,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(modifier = Modifier.padding(4.dp)) {
-                    AuthModePill(
-                        label = "登录",
-                        selected = !isRegisterMode,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            isRegisterMode = false
-                            localError = null
-                            repository.clearAuthNotice()
-                        }
-                    )
-                    AuthModePill(
-                        label = "注册",
-                        selected = isRegisterMode,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            isRegisterMode = true
-                            localError = null
-                            repository.clearAuthNotice()
-                        }
-                    )
+        TwinCard(modifier = Modifier.animateContentSize(TwinMotion.standard())) {
+            TwinSegmentedControl(
+                options = listOf("登录", "注册"),
+                selectedIndex = if (isRegisterMode) 1 else 0,
+                onSelect = { idx ->
+                    isRegisterMode = idx == 1
+                    localError = null
+                    repository.clearAuthNotice()
                 }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = TwinColors.SagePrimary,
-                unfocusedBorderColor = TwinColors.BorderSubtle,
-                focusedLabelColor = TwinColors.SagePrimary,
-                cursorColor = TwinColors.SagePrimary
             )
 
-            OutlinedTextField(
+            Spacer(Modifier.height(TwinSpace.lg))
+
+            TwinTextField(
                 value = username,
                 onValueChange = { username = it },
-                label = { Text("用户名（3–32位字母或数字）") },
-                singleLine = true,
-                colors = fieldColors,
-                shape = RoundedCornerShape(14.dp),
+                label = "用户名",
+                placeholder = "3–32 位字母或数字",
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Ascii,
                     imeAction = ImeAction.Next
-                ),
-                modifier = Modifier.fillMaxWidth()
+                )
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(Modifier.height(TwinSpace.sm))
 
-            OutlinedTextField(
+            TwinTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("密码（至少 6 位）") },
-                singleLine = true,
-                colors = fieldColors,
-                shape = RoundedCornerShape(14.dp),
+                label = "密码",
+                placeholder = "至少 6 位",
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { passwordVisible = !passwordVisible }) {
                         Icon(
                             imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
-                            tint = TwinColors.InkSecondary
+                            tint = TwinColors.InkTertiary
                         )
                     }
                 },
@@ -250,33 +229,30 @@ fun OnboardingScreen(
                 ),
                 keyboardActions = KeyboardActions(
                     onDone = { if (!isRegisterMode) submitAction() }
-                ),
-                modifier = Modifier.fillMaxWidth()
+                )
             )
 
-            AnimatedVisibility(visible = isRegisterMode) {
+            AnimatedVisibility(
+                visible = isRegisterMode,
+                enter = fadeIn(TwinMotion.standard()) + expandVertically(TwinMotion.standard()),
+                exit = fadeOut(TwinMotion.exit()) + shrinkVertically(TwinMotion.exit())
+            ) {
                 Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
+                    Spacer(Modifier.height(TwinSpace.sm))
+                    TwinTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("你的昵称（比如：阿明）") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier.fillMaxWidth()
+                        label = "昵称",
+                        placeholder = "例如：林默",
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "选择一个头像伙伴",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(Modifier.height(TwinSpace.lg))
+                    TwinOverline(text = "头像")
+                    Spacer(Modifier.height(TwinSpace.xs))
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs),
+                        verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
                     ) {
                         TwinConstants.AVATAR_EMOJIS.forEach { emoji ->
                             val picked = emoji == selectedAvatar
@@ -285,12 +261,16 @@ fun OnboardingScreen(
                                     .size(44.dp)
                                     .clip(CircleShape)
                                     .background(if (picked) TwinColors.SageContainer else TwinColors.SurfaceMuted)
-                                    .border(
-                                        width = if (picked) 2.dp else 1.dp,
-                                        color = if (picked) TwinColors.SagePrimary else TwinColors.BorderSubtle,
-                                        shape = CircleShape
+                                    .then(
+                                        if (picked) Modifier.border(1.5.dp, TwinColors.SagePrimary, CircleShape)
+                                        else Modifier
                                     )
-                                    .clickable { selectedAvatar = emoji },
+                                    .clickable { selectedAvatar = emoji }
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        selected = picked
+                                        contentDescription = "选择头像 $emoji"
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(text = emoji, fontSize = 20.sp)
@@ -298,109 +278,104 @@ fun OnboardingScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
+                    Spacer(Modifier.height(TwinSpace.md))
+                    TwinTextField(
                         value = studyGoal,
                         onValueChange = { studyGoal = it },
-                        label = { Text("近期目标（选填，如：考研高数冲刺）") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(14.dp),
+                        label = "近期目标（选填）",
+                        placeholder = "如：考研高数冲刺",
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submitAction() }),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(onDone = { submitAction() })
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(Modifier.height(TwinSpace.lg))
 
-            if (uiState.isAuthBusy) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = TwinColors.SagePrimary,
-                        modifier = Modifier.size(28.dp),
-                        strokeWidth = 3.dp
-                    )
-                }
-            } else {
-                TwinPrimaryButton(
-                    text = if (isRegisterMode) "创建账号并进入共学" else "登录双影自习室",
-                    onClick = submitAction,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            TwinPrimaryButton(
+                text = if (isRegisterMode) "创建账号" else "进入自习室",
+                loading = uiState.isAuthBusy,
+                onClick = submitAction,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(Modifier.height(TwinSpace.stack))
 
-        // Expandable server toggle
         TwinCard(
-            modifier = Modifier.animateContentSize(),
-            containerColor = TwinColors.SurfaceCard
+            modifier = Modifier.animateContentSize(TwinMotion.standard()),
+            contentPadding = PaddingValues(0.dp)
         ) {
+            val chevronRotation by animateFloatAsState(
+                if (showServerPanel) 90f else 0f, TwinMotion.standard(), label = "serverChevron"
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showServerPanel = !showServerPanel },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .clickable { showServerPanel = !showServerPanel }
+                    .padding(horizontal = TwinSpace.card, vertical = TwinSpace.md),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "高级：切换服务器",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontSize = 14.sp
+                        text = "服务器地址",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TwinColors.InkPrimary
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = uiState.serverUrl,
                         style = MaterialTheme.typography.bodySmall,
+                        color = TwinColors.InkTertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(Modifier.width(TwinSpace.xs))
                 Icon(
-                    imageVector = if (showServerPanel) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = TwinColors.InkSecondary
+                    tint = TwinColors.InkTertiary,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(chevronRotation)
                 )
             }
 
-            AnimatedVisibility(visible = showServerPanel) {
-                Column(modifier = Modifier.padding(top = 12.dp)) {
-                    OutlinedTextField(
+            if (showServerPanel) {
+                TwinDivider(modifier = Modifier.padding(horizontal = TwinSpace.card))
+                Column(modifier = Modifier.padding(TwinSpace.card)) {
+                    TwinTextField(
                         value = serverDraft,
                         onValueChange = { serverDraft = it },
-                        label = { Text("服务器地址") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        label = "服务地址",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(Modifier.height(TwinSpace.xs))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.offset(x = (-12).dp),
+                        horizontalArrangement = Arrangement.spacedBy(TwinSpace.xxs)
                     ) {
-                        TextButton(onClick = { serverDraft = TwinConstants.DEFAULT_SERVER_URL }) {
-                            Text("默认云端", color = TwinColors.SagePrimary)
-                        }
+                        TwinTextButton(
+                            text = "默认云端",
+                            onClick = { serverDraft = TwinConstants.DEFAULT_SERVER_URL }
+                        )
                         if (BuildConfig.DEBUG) {
-                            TextButton(onClick = { serverDraft = TwinConstants.DEBUG_LOCAL_URL }) {
-                                Text("本地调试 10.0.2.2", color = TwinColors.CoralPartner)
-                            }
+                            TwinTextButton(
+                                text = "本地调试 10.0.2.2",
+                                color = TwinColors.CoralPartner,
+                                onClick = { serverDraft = TwinConstants.DEBUG_LOCAL_URL }
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(Modifier.height(TwinSpace.sm))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(TwinSpace.sm),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         TwinSecondaryButton(
-                            text = if (testingServer) "检测中…" else "测试连接",
-                            enabled = !testingServer,
+                            text = "测试连接",
+                            loading = testingServer,
                             onClick = {
                                 scope.launch {
                                     testingServer = true
@@ -419,16 +394,15 @@ fun OnboardingScreen(
                             onClick = {
                                 val res = repository.updateServerUrl(serverDraft)
                                 serverStatus = res.fold(
-                                    onSuccess = { true to "已切换服务器：$it" },
+                                    onSuccess = { true to "已切换至 $it" },
                                     onFailure = { false to (it.message ?: "地址无效") }
                                 )
                             },
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (serverStatus != null) {
-                        val (ok, msg) = serverStatus!!
-                        Spacer(modifier = Modifier.height(8.dp))
+                    serverStatus?.let { (ok, msg) ->
+                        Spacer(Modifier.height(TwinSpace.sm))
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
@@ -439,33 +413,54 @@ fun OnboardingScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(Modifier.height(TwinSpace.xxl))
     }
 }
 
+/**
+ * 简洁几何双叶徽标：左松绿、右陶土，上方一点赭金星光。
+ */
 @Composable
-private fun AuthModePill(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(11.dp),
-        color = if (selected) TwinColors.SurfaceCard else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, TwinColors.BorderSubtle) else null
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) TwinColors.InkPrimary else TwinColors.InkSecondary
-            )
+private fun TwinBrandMark(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        drawCircle(color = TwinColors.SageContainer, radius = minOf(w, h) * 0.5f, center = Offset(cx, cy))
+
+        val leftLeaf = Path().apply {
+            moveTo(cx, h * 0.74f)
+            lineTo(cx, h * 0.45f)
+            cubicTo(cx, h * 0.32f, w * 0.39f, h * 0.26f, w * 0.26f, h * 0.29f)
+            cubicTo(w * 0.26f, h * 0.43f, w * 0.35f, h * 0.54f, cx, h * 0.54f)
+            close()
         }
+        drawPath(leftLeaf, TwinColors.SagePrimary)
+
+        val rightLeaf = Path().apply {
+            moveTo(cx, h * 0.74f)
+            lineTo(cx, h * 0.49f)
+            cubicTo(cx, h * 0.38f, w * 0.61f, h * 0.32f, w * 0.74f, h * 0.35f)
+            cubicTo(w * 0.74f, h * 0.48f, w * 0.65f, h * 0.58f, cx, h * 0.58f)
+            close()
+        }
+        drawPath(rightLeaf, TwinColors.CoralPartner)
+
+        val starR = w * 0.065f
+        val starY = h * 0.24f
+        val star = Path().apply {
+            moveTo(cx, starY - starR)
+            lineTo(cx + starR * 0.34f, starY - starR * 0.34f)
+            lineTo(cx + starR, starY)
+            lineTo(cx + starR * 0.34f, starY + starR * 0.34f)
+            lineTo(cx, starY + starR)
+            lineTo(cx - starR * 0.34f, starY + starR * 0.34f)
+            lineTo(cx - starR, starY)
+            lineTo(cx - starR * 0.34f, starY - starR * 0.34f)
+            close()
+        }
+        drawPath(star, TwinColors.AmberStarlight)
     }
 }

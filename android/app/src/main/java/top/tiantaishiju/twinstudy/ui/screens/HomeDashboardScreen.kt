@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.DropdownMenu
@@ -67,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -390,7 +392,7 @@ private fun UnreadNudgeCard(
     TwinCard(
         containerColor = TwinColors.CoralContainer,
         borderColor = Color.Transparent,
-        contentPadding = PaddingValues(TwinSpace.md)
+        contentPadding = PaddingValues(start = TwinSpace.md, end = TwinSpace.md, top = TwinSpace.md, bottom = TwinSpace.xs)
     ) {
         Row(verticalAlignment = Alignment.Top) {
             TwinAvatar(emoji = nudge.senderAvatar, size = 36.dp, containerColor = TwinColors.SurfaceCard)
@@ -425,7 +427,7 @@ private fun UnreadNudgeCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TwinColors.InkPrimary
                 )
-                Spacer(Modifier.height(TwinSpace.xs))
+                Spacer(Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.offset(x = (-12).dp),
                     horizontalArrangement = Arrangement.spacedBy(TwinSpace.xxs)
@@ -481,7 +483,6 @@ private fun DualTodayCard(overview: CoupleOverview) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PersonTodayColumn(
     slot: PartnerSlotSummary,
@@ -550,7 +551,7 @@ private fun PersonTodayColumn(
             )
         }
         Spacer(Modifier.height(2.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(TwinSpace.sm)) {
+        if (LocalDensity.current.fontScale > 1.1f) {
             Text(
                 text = "计划 ${slot.todayTasksDone}/${slot.todayTasksTotal}",
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -560,6 +561,14 @@ private fun PersonTodayColumn(
             )
             Text(
                 text = "连续 ${slot.streakDays} 天",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = TwinColors.InkTertiary,
+                maxLines = 1,
+                softWrap = false
+            )
+        } else {
+            Text(
+                text = "计划 ${slot.todayTasksDone}/${slot.todayTasksTotal}   连续 ${slot.streakDays} 天",
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = TwinColors.InkTertiary,
                 maxLines = 1,
@@ -638,7 +647,20 @@ private fun PairingEntry(
                 .padding(horizontal = TwinSpace.card, vertical = TwinSpace.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TwinAvatar(emoji = "💌", size = 40.dp, containerColor = TwinColors.CoralContainer)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(TwinColors.CoralContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PersonAdd,
+                    contentDescription = null,
+                    tint = TwinColors.CoralPartner,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
             Spacer(Modifier.width(TwinSpace.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text("邀请伙伴一起学", style = MaterialTheme.typography.titleMedium, color = TwinColors.InkPrimary)
@@ -979,7 +1001,7 @@ private fun PlanTaskCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(top = 11.dp, bottom = TwinSpace.xs)
+                    .padding(top = 11.dp, bottom = if (canToggle && !done) 2.dp else TwinSpace.xs)
             ) {
                 Text(
                     task.title,

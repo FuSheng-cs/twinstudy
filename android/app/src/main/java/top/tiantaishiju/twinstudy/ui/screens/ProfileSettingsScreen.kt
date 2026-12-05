@@ -6,6 +6,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,41 +26,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,11 +78,26 @@ import top.tiantaishiju.twinstudy.island.DeviceRomDetector
 import top.tiantaishiju.twinstudy.island.IslandSettingsNavigator
 import top.tiantaishiju.twinstudy.service.FocusTimerService
 import top.tiantaishiju.twinstudy.ui.components.AppUpdateDialog
+import top.tiantaishiju.twinstudy.ui.components.TwinAlertDialog
+import top.tiantaishiju.twinstudy.ui.components.TwinAvatar
+import top.tiantaishiju.twinstudy.ui.components.TwinBanner
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
+import top.tiantaishiju.twinstudy.ui.components.TwinChip
+import top.tiantaishiju.twinstudy.ui.components.TwinDivider
+import top.tiantaishiju.twinstudy.ui.components.TwinListGroup
+import top.tiantaishiju.twinstudy.ui.components.TwinListItem
+import top.tiantaishiju.twinstudy.ui.components.TwinOverline
 import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
+import top.tiantaishiju.twinstudy.ui.components.TwinTag
+import top.tiantaishiju.twinstudy.ui.components.TwinTextButton
+import top.tiantaishiju.twinstudy.ui.components.TwinTextField
+import top.tiantaishiju.twinstudy.ui.components.TwinTone
 import top.tiantaishiju.twinstudy.ui.components.TwinTopBar
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
+import top.tiantaishiju.twinstudy.ui.theme.TwinMotion
+import top.tiantaishiju.twinstudy.ui.theme.TwinShapes
+import top.tiantaishiju.twinstudy.ui.theme.TwinSpace
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -150,25 +169,44 @@ fun ProfileSettingsScreen(
         hasNotifPermission = granted
     }
 
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = TwinColors.SagePrimary,
+        uncheckedThumbColor = TwinColors.SurfaceCard,
+        uncheckedTrackColor = TwinColors.SurfaceSunken,
+        uncheckedBorderColor = TwinColors.BorderStrong
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TwinColors.BgCanvas)
     ) {
         TwinTopBar(
-            title = "我的与设置",
-            subtitle = if (meProfile != null) "@${meProfile.username}" else "个人资料、陪伴关系与连接设置",
-            trailing = { TextButton(onClick = { showUpdateDialog = true }) { Text("检查更新") } }
+            overline = if (meProfile != null) "@${meProfile.username}" else "个人设置",
+            title = "我的",
+            trailing = {
+                TwinTextButton(
+                    text = "检查更新",
+                    color = TwinColors.InkSecondary,
+                    onClick = { showUpdateDialog = true }
+                )
+            }
         )
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(
+                start = TwinSpace.page,
+                end = TwinSpace.page,
+                top = TwinSpace.xs,
+                bottom = TwinSpace.xxxl
+            ),
+            verticalArrangement = Arrangement.spacedBy(TwinSpace.stack)
         ) {
-            // Profile summary & collapsible editor card
+            // 个人名片与折叠编辑
             item(key = "profile_editor") {
                 val parsedTarget = dailyTargetText.toIntOrNull()
                 val hasUnsavedChanges = meProfile == null ||
@@ -177,116 +215,112 @@ fun ProfileSettingsScreen(
                     studyGoal.trim() != meProfile.studyGoal ||
                     parsedTarget != meProfile.dailyTargetMinutes
 
-                TwinCard(modifier = Modifier.animateContentSize()) {
+                TwinCard(modifier = Modifier.animateContentSize(TwinMotion.standard())) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(TwinColors.SageContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = selectedAvatar, fontSize = 26.sp)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
+                        TwinAvatar(
+                            emoji = selectedAvatar,
+                            size = 52.dp,
+                            containerColor = TwinColors.SageContainer
+                        )
+                        Spacer(Modifier.width(TwinSpace.md))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = displayName.ifBlank { "共学伙伴" },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontSize = 18.sp,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TwinColors.InkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = if (studyGoal.isNotBlank()) studyGoal else "还没有设置近期目标",
+                                text = if (studyGoal.isNotBlank()) studyGoal else "未设置近期目标",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = if (studyGoal.isNotBlank()) TwinColors.InkSecondary else TwinColors.InkTertiary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "每日目标 ${meProfile?.dailyTargetMinutes ?: (parsedTarget ?: 60)} 分钟",
+                                text = "每日目标 ${meProfile?.dailyTargetMinutes ?: (parsedTarget ?: 120)} 分钟",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = TwinColors.SagePrimary,
-                                fontWeight = FontWeight.Medium
+                                color = TwinColors.SagePrimary
                             )
                         }
-                        TextButton(onClick = { isEditingProfile = !isEditingProfile }) {
-                            Text(if (isEditingProfile) "收起" else "编辑资料")
-                        }
+                        TwinTextButton(
+                            text = if (isEditingProfile) "收起" else "编辑",
+                            onClick = { isEditingProfile = !isEditingProfile }
+                        )
                     }
 
-                    AnimatedVisibility(visible = isEditingProfile) {
+                    AnimatedVisibility(
+                        visible = isEditingProfile,
+                        enter = fadeIn(TwinMotion.standard()) + expandVertically(TwinMotion.standard()),
+                        exit = fadeOut(TwinMotion.exit()) + shrinkVertically(TwinMotion.exit())
+                    ) {
                         Column {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(text = "更换头像伙伴", style = MaterialTheme.typography.labelMedium)
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(Modifier.height(TwinSpace.md))
+                            TwinDivider()
+                            Spacer(Modifier.height(TwinSpace.md))
+
+                            TwinOverline(text = "头像")
+                            Spacer(Modifier.height(TwinSpace.xs))
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs),
+                                verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
                             ) {
                                 TwinConstants.AVATAR_EMOJIS.forEach { emoji ->
                                     val picked = emoji == selectedAvatar
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(44.dp)
                                             .clip(CircleShape)
                                             .background(if (picked) TwinColors.SageContainer else TwinColors.SurfaceMuted)
-                                            .border(
-                                                width = if (picked) 2.dp else 1.dp,
-                                                color = if (picked) TwinColors.SagePrimary else TwinColors.BorderSubtle,
-                                                shape = CircleShape
+                                            .then(
+                                                if (picked) Modifier.border(1.5.dp, TwinColors.SagePrimary, CircleShape)
+                                                else Modifier
                                             )
-                                            .clickable { selectedAvatar = emoji },
+                                            .clickable { selectedAvatar = emoji }
+                                            .semantics {
+                                                role = Role.RadioButton
+                                                selected = picked
+                                                contentDescription = "选择头像 $emoji"
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(text = emoji, fontSize = 18.sp)
+                                        Text(text = emoji, fontSize = 19.sp)
                                     }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedTextField(
+                            Spacer(Modifier.height(TwinSpace.md))
+                            TwinTextField(
                                 value = displayName,
                                 onValueChange = { if (it.length <= 24) displayName = it },
-                                label = { Text("昵称") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                label = "昵称"
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
+                            Spacer(Modifier.height(TwinSpace.sm))
+                            TwinTextField(
                                 value = studyGoal,
                                 onValueChange = { if (it.length <= 60) studyGoal = it },
-                                label = { Text("近期目标") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                label = "近期目标"
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
+                            Spacer(Modifier.height(TwinSpace.sm))
+                            TwinTextField(
                                 value = dailyTargetText,
                                 onValueChange = { dailyTargetText = it.filter { c -> c.isDigit() }.take(4) },
-                                label = { Text("每日专注目标（分钟）") },
+                                label = "每日专注目标（分钟）",
                                 isError = parsedTarget !in 1..1440,
-                                supportingText = { Text("1–1440 分钟") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                supportingText = "1–1440 分钟",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                             )
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(Modifier.height(TwinSpace.lg))
                             TwinPrimaryButton(
-                                text = when {
-                                    isSavingProfile -> "保存中…"
-                                    !hasUnsavedChanges -> "资料已是最新"
-                                    else -> "保存个人资料"
-                                },
-                                enabled = !isSavingProfile && hasUnsavedChanges &&
-                                    displayName.trim().isNotEmpty() && parsedTarget in 1..1440,
+                                text = if (!hasUnsavedChanges) "已是最新" else "保存资料",
+                                loading = isSavingProfile,
+                                enabled = hasUnsavedChanges && displayName.trim().isNotEmpty() && parsedTarget in 1..1440,
                                 onClick = {
                                     val targetMins = parsedTarget ?: return@TwinPrimaryButton
                                     dailyTargetText = targetMins.toString()
@@ -309,278 +343,227 @@ fun ProfileSettingsScreen(
                 }
             }
 
-            // Couple status card
+            // 共学关系
+            item(key = "couple_label") {
+                TwinOverline(text = "共学关系", modifier = Modifier.padding(top = TwinSpace.sm, start = 4.dp))
+            }
             item(key = "couple_status") {
                 val partner = uiState.overview?.partner
                 val couple = uiState.overview?.couple
                 TwinCard {
-                    Text(text = "共学关系", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
                     if (partner != null && couple != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(text = partner.profile.avatarEmoji, fontSize = 24.sp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "已与 ${partner.profile.displayName} 绑定",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "共学第 ${couple.pairedDays} 天 · 能量树 Lv.${couple.treeLevel}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
+                            TwinAvatar(
+                                emoji = partner.profile.avatarEmoji,
+                                size = 40.dp,
+                                containerColor = TwinColors.CoralContainer
+                            )
+                            Spacer(Modifier.width(TwinSpace.sm))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = partner.profile.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TwinColors.InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "共学第 ${couple.pairedDays} 天 · 能量树 Lv.${couple.treeLevel}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = TwinColors.InkTertiary
+                                )
                             }
-                            TextButton(onClick = { showUnbindDialog = true }) {
-                                Text("解除绑定", color = TwinColors.ErrorRed)
-                            }
+                            TwinTextButton(
+                                text = "解绑",
+                                color = TwinColors.ErrorRed,
+                                onClick = { showUnbindDialog = true }
+                            )
                         }
                     } else {
                         Text(
-                            text = "当前处于单人自习状态，回到「共学」首页即可使用 6 位邀请码牵手配对。",
-                            style = MaterialTheme.typography.bodySmall
+                            text = "当前为个人自习状态，回到「共学」页即可用 6 位邀请码绑定伙伴。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TwinColors.InkSecondary
                         )
                     }
                 }
             }
 
-            // Notifications card
-            item(key = "notifications") {
-                TwinCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "想你提醒与专注通知",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "后台每 15 分钟同步未读轻拍，并显示专注倒计时通知",
-                                style = MaterialTheme.typography.bodySmall
+            // 通知与灵动岛适配
+            item(key = "prefs_label") {
+                TwinOverline(text = "通知与显示", modifier = Modifier.padding(top = TwinSpace.sm, start = 4.dp))
+            }
+            item(key = "prefs_group") {
+                TwinListGroup(modifier = Modifier.animateContentSize(TwinMotion.standard())) {
+                    TwinListItem(
+                        title = "提醒与专注通知",
+                        subtitle = "后台同步未读轻拍，并显示专注倒计时",
+                        trailing = {
+                            Switch(
+                                checked = uiState.notificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    repository.setNotificationsEnabled(enabled)
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                colors = switchColors
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = uiState.notificationsEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.setNotificationsEnabled(enabled)
-                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = TwinColors.SagePrimary
-                            )
-                        )
-                    }
+                    )
+
                     if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        TwinSecondaryButton(
-                            text = "授权系统通知权限",
-                            borderColor = TwinColors.CoralPartner.copy(alpha = 0.4f),
-                            contentColor = TwinColors.CoralPartner,
-                            onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                            modifier = Modifier.fillMaxWidth()
+                        TwinBanner(
+                            message = "尚未授予系统通知权限",
+                            tone = TwinTone.Partner,
+                            actionLabel = "去授权",
+                            onAction = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            modifier = Modifier.padding(bottom = TwinSpace.sm)
                         )
                     }
-                }
-            }
 
-            // Dynamic Island Adaptation Center (vivo OriginOS 原子岛 & Honor MagicOS 灵动胶囊)
-            item(key = "island_adaptation") {
-                TwinCard(modifier = Modifier.animateContentSize()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "灵动岛与胶囊适配",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "管理系统实况通知和应用的开孔胶囊",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = TwinColors.SageContainer
+                    TwinDivider()
+
+                    val islandChevron by animateFloatAsState(
+                        if (showIslandSettings) 90f else 0f, TwinMotion.standard(), label = "islandChevron"
+                    )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(TwinShapes.control)
+                                .clickable { showIslandSettings = !showIslandSettings }
+                                .padding(vertical = TwinSpace.md)
                         ) {
-                            Text(
-                                text = romInfo.summaryTag,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = TwinColors.SagePrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    TextButton(onClick = { showIslandSettings = !showIslandSettings }) {
-                        Text(if (showIslandSettings) "收起实况设置" else "配置实况与悬浮显示")
-                    }
-                    AnimatedVisibility(visible = showIslandSettings) {
-                        Column {
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                IslandStatusBadge(
-                                    label = if (hasNotifPermission) "通知权限：已开启" else "通知权限：未开启",
-                                    ok = hasNotifPermission
-                                )
-                                if (romInfo.supportsNativeLiveUpdates) {
-                                    IslandStatusBadge(
-                                        label = if (canPostPromoted) "系统实况卡片：已允许" else "系统实况卡片：待开启",
-                                        ok = canPostPromoted
-                                    )
-                                } else {
-                                    IslandStatusBadge(
-                                        label = "系统实况：Android 16+ 原生支持",
-                                        ok = false
-                                    )
-                                }
-                                IslandStatusBadge(
-                                    label = if (uiState.floatingIslandEnabled && canDrawOverlay) "桌面悬浮胶囊：已就绪" else "桌面悬浮胶囊：未启用",
-                                    ok = uiState.floatingIslandEnabled && canDrawOverlay
-                                )
-                                if (romInfo.supportsNativeLiveUpdates && islandDiagnostics.lastNotificationPromotable == true) {
-                                    IslandStatusBadge(
-                                        label = "通知格式符合实况条件",
-                                        ok = true
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Global cutout-aligned floating island toggle
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "全局悬浮灵动胶囊",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "贴合前摄挖孔显示倒计时与同频状态点，点击胶囊下缘 Q 弹展开控制。",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Switch(
-                                    checked = uiState.floatingIslandEnabled && canDrawOverlay,
-                                    onCheckedChange = { wantEnable ->
-                                        if (wantEnable) {
-                                            repository.setFloatingIslandEnabled(true)
-                                            if (!canDrawOverlay) {
-                                                repository.showSnackbar("请开启「悬浮窗 / 显示在其他应用上层」以贴合前摄显示")
-                                                IslandSettingsNavigator.openOverlayPermissionSettings(context)
-                                            }
-                                        } else {
-                                            repository.setFloatingIslandEnabled(false)
-                                        }
-                                    },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = TwinColors.SagePrimary
-                                    )
+                                Text(
+                                    text = "灵动岛与胶囊",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = TwinColors.InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(TwinSpace.xs))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = TwinColors.InkTertiary,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .rotate(islandChevron)
                                 )
                             }
-
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "前摄挖孔适配模式",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TwinColors.InkSecondary
+                                text = "系统实况通知与前摄开孔胶囊",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TwinColors.InkTertiary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(Modifier.height(6.dp))
+                            TwinTag(text = romInfo.summaryTag, tone = TwinTone.Sage)
+                        }
+
+                    AnimatedVisibility(
+                        visible = showIslandSettings,
+                        enter = fadeIn(TwinMotion.standard()) + expandVertically(TwinMotion.standard()),
+                        exit = fadeOut(TwinMotion.exit()) + shrinkVertically(TwinMotion.exit())
+                    ) {
+                        Column(modifier = Modifier.padding(bottom = TwinSpace.md)) {
+                            TwinDivider()
+                            Spacer(Modifier.height(TwinSpace.md))
+
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs),
+                                verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
+                            ) {
+                                TwinTag(
+                                    text = if (hasNotifPermission) "通知已开" else "通知未开",
+                                    tone = if (hasNotifPermission) TwinTone.Sage else TwinTone.Neutral
+                                )
+                                if (romInfo.supportsNativeLiveUpdates) {
+                                    TwinTag(
+                                        text = if (canPostPromoted) "系统实况已允许" else "系统实况待开启",
+                                        tone = if (canPostPromoted) TwinTone.Sage else TwinTone.Neutral
+                                    )
+                                } else {
+                                    TwinTag(text = "系统实况需 Android 16+", tone = TwinTone.Neutral)
+                                }
+                                TwinTag(
+                                    text = if (uiState.floatingIslandEnabled && canDrawOverlay) "悬浮胶囊已就绪" else "悬浮胶囊未启用",
+                                    tone = if (uiState.floatingIslandEnabled && canDrawOverlay) TwinTone.Sage else TwinTone.Neutral
+                                )
+                                if (romInfo.supportsNativeLiveUpdates && islandDiagnostics.lastNotificationPromotable == true) {
+                                    TwinTag(text = "通知格式符合实况", tone = TwinTone.Sage)
+                                }
+                            }
+
+                            Spacer(Modifier.height(TwinSpace.md))
+
+                            TwinListItem(
+                                title = "全局悬浮胶囊",
+                                subtitle = "贴合前摄挖孔显示倒计时与同频状态，轻点展开控制",
+                                trailing = {
+                                    Switch(
+                                        checked = uiState.floatingIslandEnabled && canDrawOverlay,
+                                        onCheckedChange = { wantEnable ->
+                                            if (wantEnable) {
+                                                repository.setFloatingIslandEnabled(true)
+                                                if (!canDrawOverlay) {
+                                                    repository.showSnackbar("请开启「显示在其他应用上层」以贴合前摄显示")
+                                                    IslandSettingsNavigator.openOverlayPermissionSettings(context)
+                                                }
+                                            } else {
+                                                repository.setFloatingIslandEnabled(false)
+                                            }
+                                        },
+                                        colors = switchColors
+                                    )
+                                }
+                            )
+
+                            Spacer(Modifier.height(TwinSpace.xs))
+                            TwinOverline(text = "前摄挖孔适配")
+                            Spacer(Modifier.height(TwinSpace.xs))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs),
+                                verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
                             ) {
                                 CutoutPreset.entries.forEach { preset ->
-                                    val selected = uiState.cutoutPreset == preset
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { repository.setCutoutPreset(preset) },
-                                        label = {
-                                            Text(
-                                                text = preset.label,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = TwinColors.SagePrimary,
-                                            selectedLabelColor = Color.White,
-                                            containerColor = TwinColors.SurfaceMuted,
-                                            labelColor = TwinColors.InkPrimary
-                                        )
+                                    TwinChip(
+                                        text = preset.label,
+                                        selected = uiState.cutoutPreset == preset,
+                                        onClick = { repository.setCutoutPreset(preset) }
                                     )
                                 }
                             }
 
                             if (romInfo.isVivo && BuildConfig.VIVO_ATOMIC_SCENE.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "vivo 原子岛扩展协议（SuperX）",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "为已开通的 vivo 服务场景提交原子通知卡片",
-                                            style = MaterialTheme.typography.bodySmall
+                                Spacer(Modifier.height(TwinSpace.sm))
+                                TwinListItem(
+                                    title = "vivo 原子岛扩展（SuperX）",
+                                    subtitle = "为已开通的 vivo 服务场景提交原子通知卡片",
+                                    trailing = {
+                                        Switch(
+                                            checked = uiState.vivoSuperxEnabled,
+                                            onCheckedChange = { repository.setVivoSuperxEnabled(it) },
+                                            colors = switchColors
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Switch(
-                                        checked = uiState.vivoSuperxEnabled,
-                                        onCheckedChange = { repository.setVivoSuperxEnabled(it) },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
-                                            checkedTrackColor = TwinColors.SagePrimary
-                                        )
-                                    )
-                                }
+                                )
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
-
+                            Spacer(Modifier.height(TwinSpace.md))
                             TwinPrimaryButton(
-                                text = if (islandDiagnostics.isPreviewActive) "结束灵动岛预览" else "体验 25 秒灵动岛预览",
+                                text = if (islandDiagnostics.isPreviewActive) "结束灵动岛预览" else "体验 25 秒预览",
                                 containerColor = if (islandDiagnostics.isPreviewActive) TwinColors.CoralPartner else TwinColors.SagePrimary,
                                 onClick = {
                                     if (islandDiagnostics.isPreviewActive) {
@@ -595,14 +578,13 @@ fun ProfileSettingsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            Spacer(modifier = Modifier.height(8.dp))
-
+                            Spacer(Modifier.height(TwinSpace.xs))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs)
                             ) {
                                 TwinSecondaryButton(
-                                    text = if (romInfo.supportsNativeLiveUpdates) "系统实况设置" else "通知频道设置",
+                                    text = if (romInfo.supportsNativeLiveUpdates) "系统实况设置" else "通知频道",
                                     onClick = {
                                         if (romInfo.supportsNativeLiveUpdates) {
                                             IslandSettingsNavigator.openPromotedNotificationSettings(context)
@@ -616,7 +598,7 @@ fun ProfileSettingsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 TwinSecondaryButton(
-                                    text = "后台保活设置",
+                                    text = "后台保活",
                                     onClick = {
                                         IslandSettingsNavigator.openVendorKeepAliveSettings(context, romInfo.vendor)
                                     },
@@ -624,47 +606,35 @@ fun ProfileSettingsScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { showIslandGuide = !showIslandGuide }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "查看 ${romInfo.islandFeatureName} 适配与开启步骤",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TwinColors.SagePrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Icon(
-                                    imageVector = if (showIslandGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = TwinColors.SagePrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Spacer(Modifier.height(TwinSpace.xs))
+                            TwinTextButton(
+                                text = if (showIslandGuide) "收起 ${romInfo.islandFeatureName} 步骤" else "查看 ${romInfo.islandFeatureName} 开启步骤",
+                                color = TwinColors.InkSecondary,
+                                onClick = { showIslandGuide = !showIslandGuide },
+                                modifier = Modifier.offset(x = (-12).dp)
+                            )
 
-                            AnimatedVisibility(visible = showIslandGuide) {
+                            AnimatedVisibility(
+                                visible = showIslandGuide,
+                                enter = fadeIn(TwinMotion.standard()) + expandVertically(TwinMotion.standard()),
+                                exit = fadeOut(TwinMotion.exit()) + shrinkVertically(TwinMotion.exit())
+                            ) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = TwinShapes.control,
                                     color = TwinColors.SurfaceMuted,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 6.dp)
+                                        .padding(top = TwinSpace.xxs)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        modifier = Modifier.padding(TwinSpace.md),
+                                        verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
                                     ) {
                                         romInfo.setupGuideSteps.forEach { step ->
                                             Text(
                                                 text = step,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = TwinColors.InkPrimary
+                                                color = TwinColors.InkSecondary
                                             )
                                         }
                                     }
@@ -675,63 +645,88 @@ fun ProfileSettingsScreen(
                 }
             }
 
-            // Expandable server toggle
-            item(key = "server_toggle") {
-                TwinCard(modifier = Modifier.animateContentSize()) {
+            // 连接与账号
+            item(key = "account_label") {
+                TwinOverline(text = "连接与账号", modifier = Modifier.padding(top = TwinSpace.sm, start = 4.dp))
+            }
+            item(key = "account_group") {
+                TwinListGroup(modifier = Modifier.animateContentSize(TwinMotion.standard())) {
+                    val serverChevron by animateFloatAsState(
+                        if (showServerPanel) 90f else 0f, TwinMotion.standard(), label = "serverChevron"
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showServerPanel = !showServerPanel },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .clip(TwinShapes.control)
+                            .clickable { showServerPanel = !showServerPanel }
+                            .padding(vertical = TwinSpace.md),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "高级：切换服务器",
-                                style = MaterialTheme.typography.titleMedium
+                                text = "服务器地址",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = TwinColors.InkPrimary
                             )
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = uiState.serverUrl,
                                 style = MaterialTheme.typography.bodySmall,
+                                color = TwinColors.InkTertiary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(Modifier.width(TwinSpace.xs))
                         Icon(
-                            imageVector = if (showServerPanel) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = TwinColors.InkSecondary
+                            tint = TwinColors.InkTertiary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(serverChevron)
                         )
                     }
 
-                    AnimatedVisibility(visible = showServerPanel) {
-                        Column(modifier = Modifier.padding(top = 12.dp)) {
-                            OutlinedTextField(
+                    AnimatedVisibility(
+                        visible = showServerPanel,
+                        enter = fadeIn(TwinMotion.standard()) + expandVertically(TwinMotion.standard()),
+                        exit = fadeOut(TwinMotion.exit()) + shrinkVertically(TwinMotion.exit())
+                    ) {
+                        Column(modifier = Modifier.padding(bottom = TwinSpace.md)) {
+                            TwinDivider()
+                            Spacer(Modifier.height(TwinSpace.md))
+                            TwinTextField(
                                 value = serverDraft,
                                 onValueChange = { serverDraft = it },
-                                label = { Text("服务器地址") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                label = "服务地址",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { serverDraft = TwinConstants.DEFAULT_SERVER_URL }) {
-                                    Text("默认云端", color = TwinColors.SagePrimary)
-                                }
+                            Spacer(Modifier.height(TwinSpace.xs))
+                            Row(
+                                modifier = Modifier.offset(x = (-12).dp),
+                                horizontalArrangement = Arrangement.spacedBy(TwinSpace.xxs)
+                            ) {
+                                TwinTextButton(
+                                    text = "默认云端",
+                                    onClick = { serverDraft = TwinConstants.DEFAULT_SERVER_URL }
+                                )
                                 if (BuildConfig.DEBUG) {
-                                    TextButton(onClick = { serverDraft = TwinConstants.DEBUG_LOCAL_URL }) {
-                                        Text("本地调试 10.0.2.2", color = TwinColors.CoralPartner)
-                                    }
+                                    TwinTextButton(
+                                        text = "本地调试 10.0.2.2",
+                                        color = TwinColors.CoralPartner,
+                                        onClick = { serverDraft = TwinConstants.DEBUG_LOCAL_URL }
+                                    )
                                 }
                             }
+                            Spacer(Modifier.height(TwinSpace.sm))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(TwinSpace.sm),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 TwinSecondaryButton(
-                                    text = if (testingServer) "检测中…" else "测试连接",
-                                    enabled = !testingServer,
+                                    text = "测试连接",
+                                    loading = testingServer,
                                     onClick = {
                                         scope.launch {
                                             testingServer = true
@@ -750,18 +745,15 @@ fun ProfileSettingsScreen(
                                     onClick = {
                                         val res = repository.updateServerUrl(serverDraft)
                                         serverStatus = res.fold(
-                                            onSuccess = {
-                                                true to "已切换服务器：$it"
-                                            },
+                                            onSuccess = { true to "已切换至 $it" },
                                             onFailure = { false to (it.message ?: "地址无效") }
                                         )
                                     },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            if (serverStatus != null) {
-                                val (ok, msg) = serverStatus!!
-                                Spacer(modifier = Modifier.height(8.dp))
+                            serverStatus?.let { (ok, msg) ->
+                                Spacer(Modifier.height(TwinSpace.sm))
                                 Text(
                                     text = msg,
                                     style = MaterialTheme.typography.bodySmall,
@@ -770,36 +762,37 @@ fun ProfileSettingsScreen(
                             }
                         }
                     }
+
+                    TwinDivider()
+
+                    TwinListItem(
+                        title = "应用版本",
+                        trailingText = "v${BuildConfig.VERSION_NAME}",
+                        showChevron = true,
+                        onClick = { showUpdateDialog = true }
+                    )
+
+                    TwinDivider()
+
+                    TwinListItem(
+                        title = "退出当前账号",
+                        titleColor = TwinColors.ErrorRed,
+                        onClick = { showLogoutDialog = true }
+                    )
                 }
             }
 
-            // Logout button
-            item(key = "logout") {
-                TwinSecondaryButton(
-                    text = "退出当前账号",
-                    borderColor = TwinColors.ErrorRed.copy(alpha = 0.35f),
-                    contentColor = TwinColors.ErrorRed,
-                    onClick = { showLogoutDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Subtle version footer
-            item(key = "version_footer") {
+            item(key = "footer_mark") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
+                        .padding(top = TwinSpace.xs),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "双影共学 TwinStudy · v${BuildConfig.VERSION_NAME}",
+                        text = "双影共学 · v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = TwinColors.InkSecondary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showUpdateDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                        color = TwinColors.InkTertiary
                     )
                 }
             }
@@ -809,81 +802,40 @@ fun ProfileSettingsScreen(
     if (showUpdateDialog) AppUpdateDialog(onDismiss = { showUpdateDialog = false })
 
     if (showUnbindDialog) {
-        AlertDialog(
+        TwinAlertDialog(
             onDismissRequest = { showUnbindDialog = false },
-            containerColor = TwinColors.BgCanvas,
-            title = { Text("确认解除双人绑定？") },
-            text = { Text(buildString {
+            title = "解除双人绑定？",
+            text = buildString {
                 uiState.overview?.couple?.let { couple ->
-                    append("当前余额 ${couple.starlightPoints} 星光")
+                    append("当前可用 ${couple.starlightPoints} 星光")
                     couple.sharedPlanCount?.let { append("，共同计划 $it 项") }
                     couple.pendingRewardCount?.let { append("，待兑现券 $it 张") }
                     append("。\n\n")
                 }
-                append("个人计划和专注记录会保留。解绑后，双方都无法再查看这段关系的共同计划、星光树、奖励券和互动记录。即使与同一人重新配对，也会从零开始。")
-            }) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showUnbindDialog = false
-                        scope.launch { repository.unbindPartner() }
-                    }
-                ) {
-                    Text("确认解绑", color = TwinColors.ErrorRed)
-                }
+                append("个人计划与专注记录会保留。解绑后，双方将不再看到这段关系的共同计划、能量树、约定券和互动记录；即使重新配对，也会从零开始。")
             },
-            dismissButton = {
-                TextButton(onClick = { showUnbindDialog = false }) {
-                    Text("再想想", color = TwinColors.SagePrimary)
-                }
+            confirmLabel = "解除绑定",
+            dismissLabel = "保留关系",
+            destructive = true,
+            onConfirm = {
+                showUnbindDialog = false
+                scope.launch { repository.unbindPartner() }
             }
         )
     }
 
     if (showLogoutDialog) {
-        AlertDialog(
+        TwinAlertDialog(
             onDismissRequest = { showLogoutDialog = false },
-            containerColor = TwinColors.BgCanvas,
-            title = { Text("退出登录") },
-            text = { Text("确定要退出当前账号吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showLogoutDialog = false
-                        scope.launch { repository.logout() }
-                    }
-                ) {
-                    Text("退出登录", color = TwinColors.ErrorRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("取消", color = TwinColors.SagePrimary)
-                }
+            title = "退出当前账号？",
+            text = "退出后需要重新输入用户名和密码登录。",
+            confirmLabel = "退出",
+            dismissLabel = "取消",
+            destructive = true,
+            onConfirm = {
+                showLogoutDialog = false
+                scope.launch { repository.logout() }
             }
-        )
-    }
-}
-
-@Composable
-private fun IslandStatusBadge(
-    label: String,
-    ok: Boolean
-) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (ok) TwinColors.SageContainer else TwinColors.SurfaceMuted
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = if (ok) TwinColors.SagePrimary else TwinColors.InkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
 }
