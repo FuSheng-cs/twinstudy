@@ -1,8 +1,8 @@
-﻿<resources>
+<resources>
     <style name="Theme.TwinStudy" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F4F2ED</item>
-        <item name="android:colorPrimary">#2F5D50</item>
-        <item name="android:colorAccent">#A35F4A</item>
+        <item name="android:windowBackground">#FAF7F2</item>
+        <item name="android:colorPrimary">#2F6F5E</item>
+        <item name="android:colorAccent">#D96B52</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

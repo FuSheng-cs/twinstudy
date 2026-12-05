@@ -1,5 +1,6 @@
 package top.tiantaishiju.twinstudy.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,34 +23,43 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -59,41 +68,18 @@ import kotlinx.coroutines.launch
 import top.tiantaishiju.twinstudy.data.AppUiState
 import top.tiantaishiju.twinstudy.data.DailyCard
 import top.tiantaishiju.twinstudy.data.NudgeItem
-import top.tiantaishiju.twinstudy.data.RewardCatalog
 import top.tiantaishiju.twinstudy.data.RewardCoupon
-import top.tiantaishiju.twinstudy.data.RewardFilter
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.data.TwinConstants
-import top.tiantaishiju.twinstudy.ui.components.PulsingDot
-import top.tiantaishiju.twinstudy.ui.components.TwinAlertDialog
-import top.tiantaishiju.twinstudy.ui.components.TwinAvatar
-import top.tiantaishiju.twinstudy.ui.components.TwinBottomSheet
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
-import top.tiantaishiju.twinstudy.ui.components.TwinChip
-import top.tiantaishiju.twinstudy.ui.components.TwinDivider
 import top.tiantaishiju.twinstudy.ui.components.TwinEmptyState
 import top.tiantaishiju.twinstudy.ui.components.TwinErrorBanner
-import top.tiantaishiju.twinstudy.ui.components.TwinIconButton
-import top.tiantaishiju.twinstudy.ui.components.TwinListGroup
-import top.tiantaishiju.twinstudy.ui.components.TwinOverline
 import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
-import top.tiantaishiju.twinstudy.ui.components.TwinProgressBar
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
-import top.tiantaishiju.twinstudy.ui.components.TwinSectionHeader
-import top.tiantaishiju.twinstudy.ui.components.TwinSegmentedControl
-import top.tiantaishiju.twinstudy.ui.components.TwinSheetHeader
-import top.tiantaishiju.twinstudy.ui.components.TwinStat
-import top.tiantaishiju.twinstudy.ui.components.TwinTag
-import top.tiantaishiju.twinstudy.ui.components.TwinTextButton
-import top.tiantaishiju.twinstudy.ui.components.TwinTextField
-import top.tiantaishiju.twinstudy.ui.components.TwinTone
 import top.tiantaishiju.twinstudy.ui.components.TwinTopBar
 import top.tiantaishiju.twinstudy.ui.components.formatFriendlyEpoch
-import top.tiantaishiju.twinstudy.ui.components.formatShortDate
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 import top.tiantaishiju.twinstudy.ui.theme.TwinMotion
-import top.tiantaishiju.twinstudy.ui.theme.TwinShapes
-import top.tiantaishiju.twinstudy.ui.theme.TwinSpace
 
 private data class RewardEditorState(
     val editingRewardId: String? = null,
@@ -102,21 +88,18 @@ private data class RewardEditorState(
     val initialCost: Int = 80
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NudgeInteractScreen(
     uiState: AppUiState,
     repository: StudyRepository,
-    onOpenPairing: () -> Unit
+    onOpenPairing: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     var customMessage by remember { mutableStateOf("") }
     var editorState by remember { mutableStateOf<RewardEditorState?>(null) }
-    var redeemingReward by remember { mutableStateOf<RewardCoupon?>(null) }
-    var fulfillingReward by remember { mutableStateOf<RewardCoupon?>(null) }
     var deletingReward by remember { mutableStateOf<RewardCoupon?>(null) }
-    var selectedRewardFilter by rememberSaveable { mutableStateOf(RewardFilter.ALL) }
 
     LaunchedEffect(uiState.isAuthenticated, lifecycleOwner) {
         if (!uiState.isAuthenticated) return@LaunchedEffect
@@ -133,14 +116,6 @@ fun NudgeInteractScreen(
     val myUserId = uiState.overview?.me?.profile?.id.orEmpty()
     val cooldownLeft = uiState.nudgeCooldownSecondsLeft
     val rewardsResp = uiState.rewards
-    val allRewards = rewardsResp?.rewards.orEmpty()
-    val visibleRewards = remember(allRewards, selectedRewardFilter) {
-        RewardCatalog.filterAndSort(allRewards, selectedRewardFilter)
-    }
-    val hasMultipleStatuses = remember(allRewards) {
-        allRewards.map { it.status }.distinct().size > 1
-    }
-    val pendingCount = remember(allRewards) { allRewards.count { it.isRedeemed } }
     val nudgesList = uiState.nudges?.items.orEmpty()
 
     Column(
@@ -148,21 +123,21 @@ fun NudgeInteractScreen(
             .fillMaxSize()
             .background(TwinColors.BgCanvas)
     ) {
-        val overline = if (rewardsResp != null && isPaired) {
-            "可用星光 ${rewardsResp.starlightPoints} · Lv.${rewardsResp.treeLevel} ${rewardsResp.treeStageName}"
-        } else {
-            "轻拍、日报与约定"
-        }
         TwinTopBar(
-            overline = overline,
-            title = "互动",
+            title = "暖心互动",
+            subtitle = if (rewardsResp != null && isPaired) {
+                "共享星光 ${rewardsResp.starlightPoints}✨ · Lv.${rewardsResp.treeLevel} ${rewardsResp.treeStageName}"
+            } else {
+                "轻拍提醒、共学日报与现实奖励券"
+            },
             trailing = {
-                TwinIconButton(
-                    icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新互动",
-                    tint = TwinColors.InkTertiary,
-                    onClick = { scope.launch { repository.refreshNudgesAndRewards() } }
-                )
+                IconButton(onClick = { scope.launch { repository.refreshNudgesAndRewards() } }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新互动",
+                        tint = TwinColors.SagePrimary
+                    )
+                }
             }
         )
 
@@ -170,13 +145,8 @@ fun NudgeInteractScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding(),
-            contentPadding = PaddingValues(
-                start = TwinSpace.page,
-                end = TwinSpace.page,
-                top = TwinSpace.xs,
-                bottom = TwinSpace.xxxl
-            ),
-            verticalArrangement = Arrangement.spacedBy(TwinSpace.stack)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (!uiState.interactError.isNullOrBlank()) {
                 item(key = "interact_error") {
@@ -190,14 +160,15 @@ fun NudgeInteractScreen(
             if (!isPaired) {
                 item(key = "unpaired_hint") {
                     TwinEmptyState(
-                        emoji = "",
-                        title = "配对后开启双人互动",
-                        description = "绑定伙伴后，可以互发轻拍、共养能量树，并用星光兑换约定奖励券。",
+                        emoji = "🫶",
+                        title = "配对后解锁双人互动",
+                        description = "回到「共学」首页生成或输入 6 位邀请码，即可互发轻拍、共养星光树和兑换约定奖励券。",
                         actionLabel = "去配对",
                         onAction = onOpenPairing
                     )
                 }
             } else {
+                // Daily Co-Study Report Card
                 val card = uiState.overview?.dailyCard
                 if (card != null) {
                     item(key = "daily_card") {
@@ -208,99 +179,111 @@ fun NudgeInteractScreen(
                     }
                 }
 
+                // Nudge Composer
                 item(key = "nudge_composer") {
                     TwinCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "轻拍 Ta",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TwinColors.InkPrimary,
-                                modifier = Modifier.weight(1f)
+                                text = "轻拍一下 Ta",
+                                style = MaterialTheme.typography.titleMedium
                             )
                             if (cooldownLeft > 0) {
-                                TwinTag(text = "冷却 ${cooldownLeft}s", tone = TwinTone.Starlight)
-                            }
-                        }
-
-                        Spacer(Modifier.height(TwinSpace.sm))
-
-                        Column(verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)) {
-                            TwinConstants.NUDGE_PRESETS.forEach { (presetKey, text) ->
-                                val enabled = cooldownLeft == 0 && !uiState.isInteractBusy
                                 Surface(
-                                    onClick = {
-                                        scope.launch {
-                                            repository.sendNudge(
-                                                kind = "nudge",
-                                                message = text,
-                                                presetKey = presetKey
-                                            )
-                                        }
-                                    },
-                                    enabled = enabled,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = TwinShapes.control,
-                                    color = if (enabled) TwinColors.SurfaceMuted else TwinColors.SurfaceSunken
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = TwinColors.AmberContainer
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (enabled) TwinColors.InkPrimary else TwinColors.InkTertiary,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Spacer(Modifier.width(TwinSpace.xs))
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = null,
-                                            tint = if (enabled) TwinColors.InkTertiary else TwinColors.InkDisabled,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = "冷却 ${cooldownLeft}s",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = TwinColors.AmberStarlight,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(TwinSpace.md))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        val canSendCustom = cooldownLeft == 0 && customMessage.isNotBlank() && !uiState.isInteractBusy
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TwinConstants.NUDGE_PRESETS.forEach { (presetKey, text) ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (cooldownLeft == 0) TwinColors.CoralContainer else TwinColors.SurfaceMuted,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (cooldownLeft == 0) TwinColors.CoralPartner.copy(alpha = 0.25f) else TwinColors.BorderSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = cooldownLeft == 0 && !uiState.isInteractBusy) {
+                                            scope.launch {
+                                                repository.sendNudge(
+                                                    kind = "nudge",
+                                                    message = text,
+                                                    presetKey = presetKey
+                                                )
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (cooldownLeft == 0) TwinColors.InkPrimary else TwinColors.InkSecondary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            TwinTextField(
+                            OutlinedTextField(
                                 value = customMessage,
                                 onValueChange = { if (it.length <= 120) customMessage = it },
-                                placeholder = "写一句鼓励或悄悄话…",
+                                placeholder = {
+                                    Text(
+                                        text = "写一句鼓励或悄悄话…",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
+                            val canSendCustom = cooldownLeft == 0 && customMessage.isNotBlank() && !uiState.isInteractBusy
                             Surface(
-                                onClick = {
-                                    val msg = customMessage.trim()
-                                    scope.launch {
-                                        val res = repository.sendNudge(kind = "cheer", message = msg)
-                                        if (res.isSuccess) customMessage = ""
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (canSendCustom) TwinColors.CoralPartner else TwinColors.SurfaceMuted,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(enabled = canSendCustom) {
+                                        val msg = customMessage.trim()
+                                        scope.launch {
+                                            val res = repository.sendNudge(kind = "cheer", message = msg)
+                                            if (res.isSuccess) customMessage = ""
+                                        }
                                     }
-                                },
-                                enabled = canSendCustom,
-                                shape = TwinShapes.control,
-                                color = if (canSendCustom) TwinColors.CoralPartner else TwinColors.SurfaceSunken,
-                                modifier = Modifier.size(54.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Send,
                                         contentDescription = "发送提醒",
-                                        tint = if (canSendCustom) Color.White else TwinColors.InkTertiary,
+                                        tint = if (canSendCustom) Color.White else TwinColors.InkSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -309,56 +292,77 @@ fun NudgeInteractScreen(
                     }
                 }
 
+                // Promise Coupons section
                 item(key = "rewards_header") {
-                    Column(modifier = Modifier.padding(top = TwinSpace.md)) {
-                        TwinSectionHeader(
-                            title = "约定奖励券",
-                            caption = buildString {
-                                append("可用 ${rewardsResp?.starlightPoints ?: 0} 星光")
-                                if (pendingCount > 0) append(" · $pendingCount 待兑现")
-                            },
-                            actionLabel = "新建",
-                            actionIcon = Icons.Rounded.Add,
-                            onAction = { editorState = RewardEditorState() }
-                        )
-                        if (hasMultipleStatuses || allRewards.size >= 3) {
-                            Spacer(Modifier.height(TwinSpace.xs))
-                            val filters = RewardFilter.entries
-                            TwinSegmentedControl(
-                                options = filters.map { it.label },
-                                selectedIndex = filters.indexOf(selectedRewardFilter).coerceAtLeast(0),
-                                onSelect = { selectedRewardFilter = filters[it] }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "约定奖励券",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 17.sp
                             )
+                            Text(
+                                text = "当前可用星光：${rewardsResp?.starlightPoints ?: 0}✨",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = TwinColors.AmberStarlight,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = TwinColors.AmberContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { editorState = RewardEditorState() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = TwinColors.AmberStarlight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "自定义约定",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TwinColors.AmberStarlight,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
 
-                if (allRewards.isEmpty()) {
+                val rewards = rewardsResp?.rewards.orEmpty()
+                if (rewards.isEmpty()) {
                     item(key = "rewards_empty") {
                         TwinEmptyState(
-                            emoji = "",
+                            emoji = "🎟️",
                             title = "还没有约定奖励券",
-                            description = "定一个像「周末奶茶一杯 · 80 星光」的小约定，让共学多一点期待。",
-                            actionLabel = "新建约定",
+                            description = "定一个比如「周末奶茶一杯 · 80✨」的小约定，让共学更有期待感！",
+                            actionLabel = "+ 创建第一个约定",
                             onAction = { editorState = RewardEditorState() }
                         )
                     }
-                } else if (visibleRewards.isEmpty()) {
-                    item(key = "rewards_filter_empty") {
-                        TwinEmptyState(
-                            emoji = "",
-                            title = "这个分类还没有约定券",
-                            description = "可以切换其他分类，或新建一张新的约定。"
-                        )
-                    }
                 } else {
-                    items(visibleRewards, key = { it.id }) { reward ->
+                    items(rewards, key = { it.id }) { reward ->
                         RewardCouponCard(
                             reward = reward,
                             currentPoints = rewardsResp?.starlightPoints ?: 0,
                             isBusy = uiState.isInteractBusy,
-                            onRequestRedeem = { redeemingReward = reward },
-                            onRequestFulfill = { fulfillingReward = reward },
+                            onRedeem = { scope.launch { repository.redeemReward(reward) } },
+                            onFulfill = { scope.launch { repository.fulfillReward(reward) } },
                             onEdit = {
                                 editorState = RewardEditorState(
                                     editingRewardId = reward.id,
@@ -375,7 +379,7 @@ fun NudgeInteractScreen(
                                     initialCost = reward.costPoints
                                 )
                             },
-                            onRequestDelete = { deletingReward = reward },
+                            onDelete = { deletingReward = reward },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = TwinMotion.standard(),
                                 placementSpec = TwinMotion.standard(),
@@ -385,34 +389,32 @@ fun NudgeInteractScreen(
                     }
                 }
 
+                // Interaction Timeline
                 item(key = "timeline_header") {
-                    TwinSectionHeader(
-                        title = "互动记录",
-                        caption = if (nudgesList.isNotEmpty()) "${nudgesList.size} 条" else null,
-                        modifier = Modifier.padding(top = TwinSpace.md)
+                    Text(
+                        text = "互动时间线",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 17.sp
                     )
                 }
 
                 if (nudgesList.isEmpty()) {
                     item(key = "timeline_empty") {
                         TwinEmptyState(
-                            emoji = "",
+                            emoji = "💬",
                             title = "还没有互动记录",
-                            description = "点上面的轻拍，发今天的第一声问候。"
+                            description = "点上面的快捷轻拍，给 Ta 发今天的第一声鼓励吧！"
                         )
                     }
                 } else {
-                    item(key = "timeline_list") {
-                        TwinListGroup {
-                            nudgesList.forEachIndexed { index, nudge ->
-                                if (index > 0) TwinDivider()
-                                NudgeTimelineRow(
-                                    nudge = nudge,
-                                    isMine = nudge.senderId == myUserId,
-                                    onAck = { reply -> scope.launch { repository.ackNudge(nudge.id, reply) } }
-                                )
+                    items(nudgesList, key = { it.id }) { nudge ->
+                        NudgeTimelineCard(
+                            nudge = nudge,
+                            isMine = nudge.senderId == myUserId,
+                            onAck = { reply ->
+                                scope.launch { repository.ackNudge(nudge.id, reply) }
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -421,7 +423,13 @@ fun NudgeInteractScreen(
 
     val currentEditor = editorState
     if (currentEditor != null) {
-        TwinBottomSheet(onDismissRequest = { editorState = null }) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { editorState = null },
+            sheetState = sheetState,
+            containerColor = TwinColors.BgCanvas,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
             RewardEditorSheetContent(
                 isEditing = currentEditor.editingRewardId != null,
                 initialTitle = currentEditor.initialTitle,
@@ -443,57 +451,37 @@ fun NudgeInteractScreen(
         }
     }
 
-    val toRedeem = redeemingReward
-    if (toRedeem != null) {
-        TwinBottomSheet(onDismissRequest = { redeemingReward = null }) {
-            WarmRedeemCouponSheet(
-                reward = toRedeem,
-                isBusy = uiState.isInteractBusy,
-                onDismiss = { redeemingReward = null },
-                onConfirm = {
-                    val chosen = toRedeem
-                    redeemingReward = null
-                    scope.launch { repository.redeemReward(chosen) }
-                }
-            )
-        }
-    }
-
-    val toFulfill = fulfillingReward
-    if (toFulfill != null) {
-        TwinAlertDialog(
-            onDismissRequest = { fulfillingReward = null },
-            title = "这份约定已经兑现了？",
-            text = "确认已完成「${toFulfill.title}」，标记后会收存到已兑现记录中。",
-            confirmLabel = "标记已兑现",
-            dismissLabel = "还没呢",
-            confirmEnabled = !uiState.isInteractBusy,
-            onConfirm = {
-                val chosen = toFulfill
-                fulfillingReward = null
-                scope.launch { repository.fulfillReward(chosen) }
-            }
-        )
-    }
-
     val toDelete = deletingReward
     if (toDelete != null) {
-        TwinAlertDialog(
+        AlertDialog(
             onDismissRequest = { deletingReward = null },
-            title = "删除「${toDelete.title}」？",
-            text = if (toDelete.isFulfilled) {
-                "将移除这条已兑现记录，不影响已积累的星光与能量树等级。"
-            } else {
-                "删除后，双方都不再看到这张未兑换的约定券。"
+            containerColor = TwinColors.BgCanvas,
+            title = { Text("删除「${toDelete.title}」？") },
+            text = {
+                Text(
+                    if (toDelete.isFulfilled) {
+                        "将移除这条已兑现记录，不影响已积累的星光与能量树等级。"
+                    } else {
+                        "删除后，双方都不再看到这张未兑换的约定奖励券。"
+                    }
+                )
             },
-            confirmLabel = "删除",
-            dismissLabel = "保留",
-            destructive = true,
-            confirmEnabled = !uiState.isInteractBusy,
-            onConfirm = {
-                val chosen = toDelete
-                deletingReward = null
-                scope.launch { repository.deleteReward(chosen) }
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isInteractBusy,
+                    onClick = {
+                        val target = toDelete
+                        deletingReward = null
+                        scope.launch { repository.deleteReward(target) }
+                    }
+                ) {
+                    Text("确认删除", color = TwinColors.ErrorRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingReward = null }) {
+                    Text("保留", color = TwinColors.SagePrimary)
+                }
             }
         )
     }
@@ -504,43 +492,75 @@ private fun DailyCoStudyPostcard(
     card: DailyCard,
     streakDays: Int
 ) {
-    TwinCard {
+    TwinCard(
+        containerColor = TwinColors.AmberContainer.copy(alpha = 0.55f),
+        borderColor = TwinColors.AmberStarlight.copy(alpha = 0.28f)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TwinOverline(text = "共学日报", color = TwinColors.AmberStarlight, modifier = Modifier.weight(1f))
+            Text(
+                text = "📮 ${card.headline}",
+                style = MaterialTheme.typography.titleMedium,
+                color = TwinColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = card.date,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = TwinColors.InkTertiary
+                maxLines = 1,
+                softWrap = false
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = card.headline,
-            style = MaterialTheme.typography.titleLarge,
-            color = TwinColors.InkPrimary
-        )
-        Spacer(Modifier.height(TwinSpace.md))
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(TwinSpace.sm)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TwinStat(value = "${card.combinedMinutes}m", label = "双人专注", modifier = Modifier.weight(1f))
-            TwinStat(value = "${card.myTasksDone}+${card.partnerTasksDone}", label = "今日打卡", modifier = Modifier.weight(1f))
-            TwinStat(value = "$streakDays 天", label = "我的连续", modifier = Modifier.weight(1f))
+            PostcardStat(value = "${card.combinedMinutes}m", label = "双人总专注")
+            PostcardStat(value = "${card.myTasksDone}+${card.partnerTasksDone}", label = "今日打卡")
+            PostcardStat(value = "🔥${streakDays}天", label = "我的连续")
         }
         if (card.highlightText.isNotBlank()) {
-            Spacer(Modifier.height(TwinSpace.md))
-            TwinDivider()
-            Spacer(Modifier.height(TwinSpace.sm))
-            Text(
-                text = card.highlightText,
-                style = MaterialTheme.typography.bodySmall,
-                color = TwinColors.InkSecondary
-            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = TwinColors.SurfaceCard.copy(alpha = 0.85f)
+            ) {
+                Text(
+                    text = card.highlightText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TwinColors.InkPrimary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun PostcardStat(value: String, label: String) {
+    Column {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -549,385 +569,309 @@ private fun RewardCouponCard(
     reward: RewardCoupon,
     currentPoints: Int,
     isBusy: Boolean,
-    onRequestRedeem: () -> Unit,
-    onRequestFulfill: () -> Unit,
+    onRedeem: () -> Unit,
+    onFulfill: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
-    onRequestDelete: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember(reward.id) { mutableStateOf(false) }
     val canRedeem = reward.isAvailable && currentPoints >= reward.costPoints
-    val progress = if (reward.costPoints > 0) {
-        (currentPoints.toFloat() / reward.costPoints.toFloat()).coerceIn(0f, 1f)
-    } else 1f
-
-    val container = when {
-        reward.isRedeemed -> TwinColors.CoralContainer
-        reward.isFulfilled -> TwinColors.SurfaceMuted
-        else -> TwinColors.SurfaceCard
-    }
-    val border = if (reward.isRedeemed) Color.Transparent else TwinColors.BorderSubtle
-
     TwinCard(
         modifier = modifier,
-        containerColor = container,
-        borderColor = border,
-        contentPadding = PaddingValues(start = TwinSpace.card, end = TwinSpace.xs, top = TwinSpace.md, bottom = TwinSpace.md)
+        contentPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 14.dp, bottom = 14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = reward.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = TwinColors.AmberContainer
+                    ) {
+                        Text(
+                            text = "${reward.costPoints}✨",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = "tnum",
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = TwinColors.AmberStarlight,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (reward.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = reward.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                val stateHint = when {
+                    reward.isAvailable -> "待兑换 · 由 ${reward.creatorName.ifBlank { "伴侣" }} 发起"
+                    reward.isRedeemed -> "已由 ${reward.redeemedByName ?: "伴侣"} 兑换 · 待兑现"
+                    else -> "已兑现完成 💛"
+                }
+                Text(
+                    text = stateHint,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = when {
+                        reward.isRedeemed -> TwinColors.CoralPartner
+                        reward.isFulfilled -> TwinColors.SagePrimary
+                        else -> TwinColors.InkSecondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    reward.isAvailable -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (canRedeem) TwinColors.SagePrimary else TwinColors.SurfaceMuted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = canRedeem && !isBusy, onClick = onRedeem)
+                        ) {
+                            Text(
+                                text = if (canRedeem) "兑换" else "星光不足",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (canRedeem) Color.White else TwinColors.InkSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                    reward.isRedeemed -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = TwinColors.CoralPartner,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !isBusy, onClick = onFulfill)
+                        ) {
+                            Text(
+                                text = "确认兑现",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = TwinColors.SageContainer
+                        ) {
+                            Text(
+                                text = "已兑现",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TwinColors.SagePrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (reward.isAvailable || reward.isFulfilled) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            enabled = !isBusy,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "管理约定券",
+                                tint = TwinColors.InkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            containerColor = TwinColors.SurfaceCard
+                        ) {
+                            if (reward.isAvailable) {
+                                DropdownMenuItem(
+                                    text = { Text("编辑约定") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onEdit()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除约定", color = TwinColors.ErrorRed) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onDelete()
+                                    }
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text("再来一张") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onDuplicate()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除记录", color = TwinColors.ErrorRed) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onDelete()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NudgeTimelineCard(
+    nudge: NudgeItem,
+    isMine: Boolean,
+    onAck: (String) -> Unit
+) {
+    TwinCard(
+        containerColor = if (!isMine && !nudge.isRead) TwinColors.CoralContainer.copy(alpha = 0.45f) else TwinColors.SurfaceCard,
+        contentPadding = PaddingValues(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(top = 6.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(TwinColors.SurfaceMuted),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = reward.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (reward.isFulfilled) TwinColors.InkSecondary else TwinColors.InkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                val meta = when {
-                    reward.isAvailable -> "${reward.creatorName.ifBlank { "伴侣" }} 写下"
-                    reward.isRedeemed -> "待兑现 · ${reward.redeemedByName ?: "伴侣"} 已拆封"
-                    else -> buildString {
-                        append("已兑现")
-                        reward.fulfilledAt?.let { ts ->
-                            val d = formatShortDate(ts)
-                            if (d.isNotBlank()) append(" · $d")
-                        }
-                    }
-                }
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (reward.isRedeemed) TwinColors.CoralPartner else TwinColors.InkTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(text = nudge.senderAvatar, fontSize = 18.sp)
             }
-
-            Spacer(Modifier.width(TwinSpace.xs))
-            TwinTag(
-                text = "${reward.costPoints} 星光",
-                tone = if (reward.isFulfilled) TwinTone.Sage else TwinTone.Starlight,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            Box {
-                TwinIconButton(
-                    icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "更多约定操作",
-                    tint = TwinColors.InkTertiary,
-                    onClick = { menuOpen = true }
-                )
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = TwinColors.SurfaceCard,
-                    shape = TwinShapes.control
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (reward.isAvailable) {
-                        DropdownMenuItem(
-                            text = { Text("编辑约定", style = MaterialTheme.typography.bodyLarge) },
-                            onClick = {
-                                menuOpen = false
-                                onEdit()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除约定", style = MaterialTheme.typography.bodyLarge, color = TwinColors.ErrorRed) },
-                            onClick = {
-                                menuOpen = false
-                                onRequestDelete()
-                            }
-                        )
-                    } else if (reward.isRedeemed) {
-                        DropdownMenuItem(
-                            text = { Text("标记已兑现", style = MaterialTheme.typography.bodyLarge) },
-                            onClick = {
-                                menuOpen = false
-                                onRequestFulfill()
-                            }
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text("再来一张", style = MaterialTheme.typography.bodyLarge) },
-                            onClick = {
-                                menuOpen = false
-                                onDuplicate()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除记录", style = MaterialTheme.typography.bodyLarge, color = TwinColors.ErrorRed) },
-                            onClick = {
-                                menuOpen = false
-                                onRequestDelete()
-                            }
-                        )
-                    }
+                    Text(
+                        text = if (isMine) "我轻拍了 Ta" else "${nudge.senderName.ifBlank { "Ta" }} 轻拍了我",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isMine) TwinColors.SagePrimary else TwinColors.CoralPartner,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formatFriendlyEpoch(nudge.createdAt),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-            }
-        }
-
-        Column(modifier = Modifier.padding(end = TwinSpace.sm)) {
-            if (reward.description.isNotBlank()) {
-                Spacer(Modifier.height(TwinSpace.xs))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = reward.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TwinColors.InkSecondary
+                    text = nudge.message,
+                    style = MaterialTheme.typography.bodyMedium
                 )
-            }
-
-            if (reward.isAvailable) {
-                Spacer(Modifier.height(TwinSpace.md))
-                if (canRedeem) {
-                    TwinDivider()
-                    Spacer(Modifier.height(TwinSpace.sm))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                if (!nudge.ackReply.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TwinColors.SurfaceMuted
                     ) {
                         Text(
-                            text = "星光已足够",
+                            text = "回应：${nudge.ackReply}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TwinColors.SagePrimary,
-                            modifier = Modifier.weight(1f)
+                            color = TwinColors.InkPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
-                        Spacer(Modifier.width(TwinSpace.xs))
+                    }
+                } else if (!isMine && !nudge.isRead) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Surface(
-                            onClick = onRequestRedeem,
-                            enabled = !isBusy,
-                            shape = TwinShapes.pill,
-                            color = TwinColors.SageContainer
+                            shape = RoundedCornerShape(10.dp),
+                            color = TwinColors.CoralPartner,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onAck("收到 💪") }
                         ) {
                             Text(
-                                text = "拆封约定",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "收到 💪",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = TwinColors.SageContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onAck("回拍 ✨") }
+                        ) {
+                            Text(
+                                text = "回拍 ✨",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = TwinColors.SagePrimary,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
-                } else {
-                    val gap = (reward.costPoints - currentPoints).coerceAtLeast(1)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "进度 $currentPoints / ${reward.costPoints}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = TwinColors.InkTertiary
-                        )
-                        Text(
-                            text = "还差 $gap 星光",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = TwinColors.AmberStarlight
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    TwinProgressBar(progress = progress, color = TwinColors.AmberStarlight, height = 3.dp)
-                }
-            } else if (reward.isRedeemed) {
-                Spacer(Modifier.height(TwinSpace.md))
-                TwinDivider(color = TwinColors.CoralPartner.copy(alpha = 0.16f))
-                Spacer(Modifier.height(TwinSpace.sm))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                } else if (nudge.isRead) {
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "待和 Ta 一起实现",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TwinColors.CoralPartner,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(TwinSpace.xs))
-                    Surface(
-                        onClick = onRequestFulfill,
-                        enabled = !isBusy,
-                        shape = TwinShapes.pill,
-                        color = TwinColors.CoralPartner
-                    ) {
-                        Text(
-                            text = "标记已兑现",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WarmRedeemCouponSheet(
-    reward: RewardCoupon,
-    isBusy: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = TwinSpace.xl, vertical = TwinSpace.xs)
-    ) {
-        TwinSheetHeader(
-            title = "拆封这份约定？",
-            subtitle = "仅消耗可用星光，能量树成长等级不会降低。"
-        )
-        Spacer(Modifier.height(TwinSpace.lg))
-
-        TwinCard(
-            containerColor = TwinColors.AmberContainer,
-            borderColor = Color.Transparent
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = reward.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TwinColors.InkPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(TwinSpace.xs))
-                TwinTag(text = "${reward.costPoints} 星光", tone = TwinTone.Starlight)
-            }
-            if (reward.description.isNotBlank()) {
-                Spacer(Modifier.height(TwinSpace.xs))
-                Text(
-                    text = reward.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TwinColors.InkSecondary
-                )
-            }
-            Spacer(Modifier.height(TwinSpace.sm))
-            Text(
-                text = "由 ${reward.creatorName.ifBlank { "伴侣" }} 发起",
-                style = MaterialTheme.typography.bodySmall,
-                color = TwinColors.InkTertiary
-            )
-        }
-
-        Spacer(Modifier.height(TwinSpace.xl))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(TwinSpace.sm)
-        ) {
-            TwinSecondaryButton(text = "先留着", onClick = onDismiss, modifier = Modifier.weight(1f))
-            TwinPrimaryButton(
-                text = "确认兑换",
-                loading = isBusy,
-                onClick = onConfirm,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(TwinSpace.lg))
-    }
-}
-
-@Composable
-private fun NudgeTimelineRow(
-    nudge: NudgeItem,
-    isMine: Boolean,
-    onAck: (String) -> Unit
-) {
-    val unreadIncoming = !isMine && !nudge.isRead
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = TwinSpace.md),
-        verticalAlignment = Alignment.Top
-    ) {
-        TwinAvatar(
-            emoji = nudge.senderAvatar,
-            size = 34.dp,
-            containerColor = if (unreadIncoming) TwinColors.CoralContainer else TwinColors.SurfaceMuted
-        )
-        Spacer(Modifier.width(TwinSpace.sm))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (unreadIncoming) {
-                    PulsingDot(color = TwinColors.CoralPartner, size = 6.dp)
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(
-                    text = if (isMine) "我轻拍了 Ta" else "${nudge.senderName.ifBlank { "Ta" }} 轻拍了我",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isMine) TwinColors.SagePrimary else TwinColors.CoralPartner,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(TwinSpace.xs))
-                Text(
-                    text = formatFriendlyEpoch(nudge.createdAt),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = TwinColors.InkTertiary
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = nudge.message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = TwinColors.InkPrimary
-            )
-            if (!nudge.ackReply.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 2.dp, height = 14.dp)
-                            .clip(CircleShape)
-                            .background(TwinColors.BorderStrong)
-                    )
-                    Spacer(Modifier.width(TwinSpace.xs))
-                    Text(
-                        text = "回应：${nudge.ackReply}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TwinColors.InkSecondary
+                        text = "已读",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)
                     )
                 }
-            } else if (unreadIncoming) {
-                Spacer(Modifier.height(TwinSpace.xxs))
-                Row(
-                    modifier = Modifier.offset(x = (-12).dp),
-                    horizontalArrangement = Arrangement.spacedBy(TwinSpace.xxs)
-                ) {
-                    TwinTextButton(
-                        text = "收到",
-                        color = TwinColors.InkSecondary,
-                        onClick = { onAck("收到 💪") }
-                    )
-                    TwinTextButton(
-                        text = "回拍一下",
-                        color = TwinColors.CoralPartner,
-                        onClick = { onAck("回拍一下，一起加油 ✨") }
-                    )
-                }
-            } else if (nudge.isRead) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "已读",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TwinColors.InkTertiary
-                )
             }
         }
     }
@@ -944,9 +888,9 @@ private fun RewardEditorSheetContent(
     onDismiss: () -> Unit,
     onSubmit: (title: String, description: String, costPoints: Int) -> Unit
 ) {
-    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
-    var description by remember(initialDescription) { mutableStateOf(initialDescription) }
-    var costText by remember(initialCost) { mutableStateOf(initialCost.toString()) }
+    var title by remember(isEditing, initialTitle) { mutableStateOf(initialTitle) }
+    var description by remember(isEditing, initialDescription) { mutableStateOf(initialDescription) }
+    var costText by remember(isEditing, initialCost) { mutableStateOf(initialCost.toString()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val quickSuggestions = listOf(
@@ -961,71 +905,85 @@ private fun RewardEditorSheetContent(
             .imePadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = TwinSpace.xl, vertical = TwinSpace.xs)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
-        TwinSheetHeader(
-            title = if (isEditing) "编辑约定" else "新建约定",
-            subtitle = if (isEditing) null else "攒够共享星光后，双方都可以拆封。"
+        Text(
+            text = if (isEditing) "编辑约定奖励券" else "新建约定奖励券",
+            style = MaterialTheme.typography.headlineMedium
         )
-
         if (!isEditing) {
-            Spacer(Modifier.height(TwinSpace.lg))
-            TwinOverline(text = "参考灵感")
-            Spacer(Modifier.height(TwinSpace.xs))
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = "快捷灵感", style = MaterialTheme.typography.labelMedium)
+            Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(TwinSpace.xs),
-                verticalArrangement = Arrangement.spacedBy(TwinSpace.xs)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 quickSuggestions.forEach { (t, d, c) ->
-                    TwinChip(
-                        text = "$t · $c",
-                        selected = title == t && costText == c.toString(),
-                        onClick = {
-                            title = t
-                            description = d
-                            costText = c.toString()
-                            errorMsg = null
-                        }
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TwinColors.AmberContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                title = t
+                                description = d
+                                costText = c.toString()
+                            }
+                    ) {
+                        Text(
+                            text = "$t · ${c}✨",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TwinColors.AmberStarlight,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(TwinSpace.lg))
+        Spacer(modifier = Modifier.height(12.dp))
         if (errorMsg != null) {
             TwinErrorBanner(message = errorMsg!!)
-            Spacer(Modifier.height(TwinSpace.sm))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
-        TwinTextField(
+        OutlinedTextField(
             value = title,
             onValueChange = { if (it.length <= 40) title = it },
-            label = "约定名称",
-            placeholder = "1–40 字"
+            label = { Text("约定名称（1–40字）") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(TwinSpace.sm))
-        TwinTextField(
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
             value = description,
             onValueChange = { if (it.length <= 120) description = it },
-            label = "补充说明（选填）"
+            label = { Text("补充说明（选填）") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(TwinSpace.sm))
-        TwinTextField(
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
             value = costText,
             onValueChange = { costText = it.filter { ch -> ch.isDigit() }.take(4) },
-            label = "所需星光点数",
-            placeholder = "10–5000",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            label = { Text("所需星光点数（10–5000）") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(Modifier.height(TwinSpace.xl))
+        Spacer(modifier = Modifier.height(18.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(TwinSpace.sm)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             TwinSecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
             TwinPrimaryButton(
-                text = if (isEditing) "保存修改" else "创建约定",
+                text = if (isEditing) "保存修改" else "上架奖励券",
                 loading = isBusy,
                 onClick = {
                     val trimmed = title.trim()
@@ -1033,12 +991,15 @@ private fun RewardEditorSheetContent(
                     when {
                         trimmed.isEmpty() -> errorMsg = "请填写约定名称"
                         cost == null || cost !in 10..5000 -> errorMsg = "所需星光需在 10 到 5000 之间"
-                        else -> onSubmit(trimmed, description.trim(), cost)
+                        else -> {
+                            errorMsg = null
+                            onSubmit(trimmed, description.trim(), cost)
+                        }
                     }
                 },
                 modifier = Modifier.weight(1f)
             )
         }
-        Spacer(Modifier.height(TwinSpace.lg))
+        Spacer(modifier = Modifier.height(18.dp))
     }
 }

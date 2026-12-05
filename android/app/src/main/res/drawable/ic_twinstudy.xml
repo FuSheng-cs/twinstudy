@@ -4,21 +4,21 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#F4F2ED"
+        android:fillColor="#FAF7F2"
         android:pathData="M0,0h108v108h-108z" />
     <!-- Soft sage aura circle -->
     <path
-        android:fillColor="#E6EDE9"
+        android:fillColor="#E2F0EB"
         android:pathData="M54,18a36,36 0 1,0 0,72a36,36 0 1,0 0,-72z" />
     <!-- Twin leaves / sprout symbol -->
     <path
-        android:fillColor="#2F5D50"
+        android:fillColor="#2F6F5E"
         android:pathData="M53,74L53,48C53,36 43,29 31,31C31,43 39,53 51,53L53,53L53,74Z" />
     <path
-        android:fillColor="#A35F4A"
+        android:fillColor="#D96B52"
         android:pathData="M55,74L55,52C55,41 64,34 76,36C76,48 68,57 57,57L55,57L55,74Z" />
     <!-- Starlight spark -->
     <path
-        android:fillColor="#94702F"
+        android:fillColor="#C98A2C"
         android:pathData="M54,23L56,28L61,30L56,32L54,37L52,32L47,30L52,28Z" />
 </vector>
