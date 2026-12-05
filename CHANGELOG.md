@@ -2,12 +2,14 @@
 
 ## 待发布
 
-- **v2.0 内部视觉重构（仅 Android 客户端本地包，不改动服务端、不发布远端）**：
-  - 建立「从容 · 秩序 · 克制」2.0 设计语言（`docs/design/v2-design-language.md`）：引入纸墨中性色板（`#F4F2ED` 暖纸底、`#FDFCF9` 卡片、`#1D2120` 主墨）与纯语义色彩（松绿代表我与主操作、陶土代表 Ta、赭金代表星光），统一 8dp 间距网格（`TwinSpace`）、四档圆角（`TwinShapes`）、Light 等宽大数字字阶与无弹跳缓出动效（`TwinMotion`），同步更新冷启动主题配色与桌面图标色板。
-  - 重做基础组件库与底部导航栏（`ui/components/Components.kt`、`ui/navigation/NavGraph.kt`、`ui/components/AppUpdateDialog.kt`）：新增分段滑动控件 `TwinSegmentedControl`、胶囊选择 `TwinChip`、分组列表 `TwinListGroup`/`TwinListItem`、题眉 `TwinOverline`、统一底部面板 `TwinBottomSheet` 与确认对话框 `TwinAlertDialog`；重绘 60 刻度钟表式专注圆环、分层植物能量树与近七日细柱对比图；底栏去色块改用实心/描边图标与细指示线。
-  - 全面重构登录注册、共学首页、双人自习室、互动与约定券、我的与设置五个核心页面（`ui/screens/*`）：统一题眉—标题—分组页头骨架，优化未配对单人态、双人同频态、专注进行态与结算页、拆封约定卡片、轻拍快捷行及灵动岛适配折叠区；Android `versionName` 升至 `2.0.0`（`versionCode 8`，本地内部包）。
-  - 验证：服务端 `pytest -q` 48 项通过；Android `:app:testDebugUnitTest` 25 项通过、`:app:assembleDebug`、`:app:assembleRelease` 与 `:app:lintVitalRelease` 均通过；在 360dp 模拟器上使用独立测试账号与数据库完成默认字号与 1.3 倍字号下全部页面（含双人、未配对、专注计时、应用内胶囊、结算与拆封面板）的视觉与交互验收。
-  - 剩余风险：vivo X100 / Honor 400 Pro 真机物理前摄开孔与 OriginOS 实况通知卡片需由维护者在真机安装本地签名包复核；本分支尚未合入 `main`，服务端仍保持 1.3.x。
+- 暂无
+
+## 2.0.0 · 2026-12-05
+
+- **全应用 2.0 视觉重设计（从容 · 秩序 · 克制）**：
+  - 建立纸墨中性色板（`#F4F2ED` 暖纸底、`#FDFCF9` 卡片、`#1D2120` 主墨）与纯语义色彩（松绿代表我与主操作、陶土代表 Ta、赭金代表星光），统一 8dp 间距网格（`TwinSpace`）、四档圆角（`TwinShapes`）、Light 等宽大数字字阶与无弹跳缓出动效（`TwinMotion`），同步更新冷启动主题配色与桌面图标色板；设计规范归档于 [v2-design-language.md](docs/design/v2-design-language.md)。
+  - 重构基础组件库与底部导航栏：新增分段滑动控件 `TwinSegmentedControl`、胶囊选择 `TwinChip`、分组列表 `TwinListGroup`/`TwinListItem`、题眉 `TwinOverline`、统一底部面板 `TwinBottomSheet` 与确认对话框 `TwinAlertDialog`；重绘 60 刻度钟表式专注圆环、分层植物能量树与近七日细柱对比图；底栏去色块改用实心/描边图标与细指示线。
+  - 全面重做登录注册、共学首页、双人自习室、互动与约定券、我的与设置五个核心页面及应用更新弹窗，统一题眉—标题—分组页头骨架，优化未配对单人态、双人同频态、专注进行态与结算页、纸质礼券与温情拆封面板、整行对齐轻拍快捷项与灵动岛适配折叠区，并完成 360dp 默认字号与 1.3 倍字号适配。 [版本记录](docs/releases/2.0.0.md)
 
 ## 1.3.1 · 2026-12-05
 
