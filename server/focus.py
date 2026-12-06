@@ -137,6 +137,19 @@ def heartbeat(session_id: str, data: Heartbeat, conn: Conn, me: Me):
             "partner_active": active(conn, other["id"], now) if other else None}
 
 
+CO_STUDY_DAILY_BONUS = 20
+
+
+def focus_duration_bonus(minutes: int) -> int:
+    if minutes >= 60:
+        return 15
+    if minutes >= 45:
+        return 10
+    if minutes >= 25:
+        return 5
+    return 0
+
+
 def daily_bonus(conn, cid, partner_id, now):
     day = db.local_date(now)
     lower, upper = db.day_bounds(day)
@@ -151,7 +164,7 @@ def daily_bonus(conn, cid, partner_id, now):
             return 0
     inserted = conn.execute("INSERT OR IGNORE INTO couple_daily_bonuses VALUES (?,?,?)",
                             (cid, day.isoformat(), now))
-    return 15 * inserted.rowcount
+    return CO_STUDY_DAILY_BONUS * inserted.rowcount
 
 
 @router.post("/{session_id}/finish")
@@ -162,18 +175,51 @@ def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
     seconds = elapsed(row, now)
     minutes = seconds // 60
     other = db.partner(conn, me)
-    earned = max(5, minutes) if minutes and other else 0
+    paired = bool(me["couple_id"] and other)
+    before_level = db.growth(conn, me["couple_id"])["tree_level"] if paired else 1
+    duration_bonus = focus_duration_bonus(minutes) if (minutes and paired) else 0
+    earned = (minutes + duration_bonus) if (minutes and paired) else 0
     bonus = daily_bonus(conn, me["couple_id"], other["id"], now) if earned else 0
+    session_couple_id = me["couple_id"] if earned > 0 else row["couple_id"]
     conn.execute(
-        """UPDATE focus_sessions SET status='completed',accumulated_seconds=?,ended_at=?,
+        """UPDATE focus_sessions SET status='completed',couple_id=?,accumulated_seconds=?,ended_at=?,
            duration_minutes=?,earned_points=?,note=? WHERE id=?""",
-        (seconds, now, minutes, earned, data.note if data else "", session_id),
+        (session_couple_id, seconds, now, minutes, earned, data.note if data else "", session_id),
     )
+    if not paired:
+        return {
+            "session": view(owned(conn, me, session_id), now),
+            "earned_points": earned,
+            "focus_bonus": 0,
+            "co_study_bonus": bonus,
+            "starlight_points": 0,
+            "tree_level": 1,
+            "tree_stage_name": db.TREE[0][1],
+            "previous_tree_level": 1,
+            "leveled_up": False,
+            "next_level_points": db.TREE[1][0],
+            "total_starlight_earned": 0,
+        }
     db.adjust_points(conn, me["couple_id"], earned + bonus)
     growth = db.growth(conn, me["couple_id"])
-    return {"session": view(owned(conn, me, session_id), now), "earned_points": earned,
-            "co_study_bonus": bonus, "starlight_points": growth["starlight_points"],
-            "tree_level": growth["tree_level"], "tree_stage_name": growth["tree_stage_name"]}
+    earned_row = conn.execute(
+        "SELECT total_starlight_earned FROM couples WHERE id=? AND status='active'",
+        (me["couple_id"],),
+    ).fetchone()
+    total_earned = earned_row["total_starlight_earned"] if earned_row else 0
+    return {
+        "session": view(owned(conn, me, session_id), now),
+        "earned_points": earned,
+        "focus_bonus": duration_bonus,
+        "co_study_bonus": bonus,
+        "starlight_points": growth["starlight_points"],
+        "tree_level": growth["tree_level"],
+        "tree_stage_name": growth["tree_stage_name"],
+        "previous_tree_level": before_level,
+        "leveled_up": growth["tree_level"] > before_level,
+        "next_level_points": growth["next_level_points"],
+        "total_starlight_earned": total_earned,
+    }
 
 
 @router.post("/{session_id}/abandon")

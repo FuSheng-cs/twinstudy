@@ -39,9 +39,9 @@ def test_nudges_cooldown_unread_and_ack(api, pair, register, clock):
 
 def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     a = register()
-    coupon = {"title": "一杯奶茶", "description": "周末一起喝", "cost_points": 100}
+    coupon = {"title": "一杯奶茶", "description": "周末一起喝", "cost_points": 300}
     assert api("GET", "/rewards", a) == {"starlight_points": 0, "tree_level": 1,
-        "tree_stage_name": "嫩芽萌动", "next_level_points": 100, "rewards": []}
+        "tree_stage_name": "嫩芽萌动", "next_level_points": 300, "rewards": []}
     api("POST", "/rewards", a, coupon, 409)
     a, b = pair(a)
     c, _ = pair()
@@ -51,16 +51,20 @@ def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     api("POST", path + "/fulfill", b, status=409)
     api("POST", path + "/redeem", b, status=409)
     api("POST", path + "/redeem", c, status=403)
-    sid = start(a)["id"]
-    clock.advance(6000)
-    api("POST", f"/focus/{sid}/finish", a)
+    # 180m (+15 bonus = 195) + 90m (+15 bonus = 105) = 300 points -> crosses Lv.2
+    sid1 = start(a)["id"]
+    clock.advance(180 * 60)
+    api("POST", f"/focus/{sid1}/finish", a)
+    sid2 = start(a)["id"]
+    clock.advance(90 * 60)
+    api("POST", f"/focus/{sid2}/finish", a)
     redeemed = api("POST", path + "/redeem", b)
     assert redeemed["starlight_points"] == 0
     assert redeemed["reward"]["redeemed_by_name"] == b["user"]["display_name"]
     assert redeemed["reward"]["redeemed_at"] == clock.value
     relationship = api("GET", "/couple/overview", a)["couple"]
     assert relationship["starlight_points"] == 0
-    assert relationship["total_starlight_earned"] == 100
+    assert relationship["total_starlight_earned"] == 300
     assert relationship["pending_reward_count"] == 1
     api("POST", path + "/redeem", a, status=409)
     api("POST", path + "/fulfill", c, status=403)
@@ -71,7 +75,7 @@ def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     api("POST", path + "/fulfill", a, status=409)
     result = api("GET", "/rewards", a)
     assert result == {"starlight_points": 0, "tree_level": 2, "tree_stage_name": "晨露小苗",
-                      "next_level_points": 300, "rewards": [fulfilled]}
+                      "next_level_points": 1500, "rewards": [fulfilled]}
 
 
 def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
@@ -114,9 +118,10 @@ def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
     assert api("DELETE", "/rewards/" + disposable["id"], b) == {"ok": True}
     assert [r["id"] for r in api("GET", "/rewards", a)["rewards"]] == [reward["id"]]
 
-    # Earn 10 points, redeem -> cannot edit or delete while redeemed.
-    task = plan(a)
-    api("POST", "/plans/" + task["id"] + "/toggle", a)
+    # Earn 10 points (2 plan check-ins * 5), redeem -> cannot edit or delete while redeemed.
+    for _ in range(2):
+        task = plan(a)
+        api("POST", "/plans/" + task["id"] + "/toggle", a)
     api("POST", path + "/redeem", b)
     api("PATCH", path, a, {"title": "已兑换不可改"}, 409)
     api("DELETE", path, a, status=409)
@@ -157,24 +162,34 @@ def test_initialize_migrates_legacy_couples_table(tmp_path, monkeypatch):
 
 def test_tree_thresholds(api, pair):
     a, _ = pair()
-    thresholds = [(0,"嫩芽萌动"), (100,"晨露小苗"), (300,"向阳枝桠"), (650,"繁花初绽"),
-                  (1200,"星光树冠"), (2000,"双星守望树")]
-    for index, (threshold, name) in enumerate(thresholds):
-        for value in (threshold, thresholds[index+1][0]-1 if index < 5 else 9999):
+    thresholds = [
+        (0, 1, "嫩芽萌动", 300),
+        (300, 2, "晨露小苗", 1500),
+        (1500, 3, "向阳枝桠", 5000),
+        (5000, 4, "繁花初绽", 12000),
+        (12000, 5, "星光树冠", 24000),
+        (24000, 6, "双星守望树", 32000),
+        (32000, 7, "守望年轮·第1圈", 40000),
+        (40000, 8, "守望年轮·第2圈", 48000),
+    ]
+    for threshold, level, name, next_pts in thresholds:
+        for value in (threshold, next_pts - 1):
             with db.connect() as conn:
                 conn.execute("UPDATE couples SET total_starlight_earned=?", (value,))
             result = api("GET", "/rewards", a)
-            assert (result["tree_level"], result["tree_stage_name"]) == (index+1, name)
-            assert result["next_level_points"] == (thresholds[index+1][0] if index < 5 else 0)
+            assert (result["tree_level"], result["tree_stage_name"]) == (level, name)
+            assert result["next_level_points"] == next_pts
 
 
 @pytest.mark.parametrize("same_coupon", [True, False])
 def test_atomic_reward_redemption(api, pair, plan, race, client, same_coupon):
     a, b = pair()
-    # Give the same-coupon race enough funds to expose an accidental second debit.
-    for _ in range(2 if same_coupon else 1):
-        task = plan(a)
-        api("POST", "/plans/" + task["id"] + "/toggle", a)
+    # Give the same-coupon race enough funds (20 pts) to expose an accidental second debit.
+    for _ in range(2):
+        api("POST", "/plans/" + plan(a)["id"] + "/toggle", a)
+    if same_coupon:
+        for _ in range(2):
+            api("POST", "/plans/" + plan(b)["id"] + "/toggle", b)
     def coupon():
         return api("POST", "/rewards", a, {"title": "冰淇淋", "cost_points": 10}, 201)["reward"]["id"]
     first = coupon()

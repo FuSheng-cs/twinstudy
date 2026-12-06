@@ -171,19 +171,66 @@ class IslandPlatformTest {
     }
 
     @Test
+    fun breakPayloadFormatsShortAndLongBreakForDynamicIsland() {
+        val nowWall = 1_700_000_000_000L
+        val shortBreak = LiveIslandPayload(
+            sessionId = "b_short",
+            subject = "课间休息",
+            mode = "break",
+            plannedMinutes = 5,
+            status = "running",
+            liveElapsedSeconds = 120,
+            isLongBreak = false,
+            breakRoundInCycle = 2
+        )
+        assertTrue(shortBreak.isBreak)
+        assertTrue(shortBreak.isCountdown)
+        assertFalse(shortBreak.isCoStudying)
+        assertEquals(180, shortBreak.remainingSeconds)
+        assertEquals("03:00", IslandFormatter.shortCriticalText(shortBreak))
+        assertTrue(IslandFormatter.shortCriticalText(shortBreak).length <= 6)
+        assertEquals(400, IslandFormatter.computeProgressPermille(shortBreak))
+        assertEquals(nowWall + 180_000L, IslandFormatter.computeChronometerBaseWallMs(shortBreak, nowWall))
+        assertEquals("休息中", IslandFormatter.collapsedLabel(shortBreak))
+        assertEquals("☕ 课间休息", IslandFormatter.subText(shortBreak))
+        assertEquals("休息剩余 3 分钟 · 课间休息", IslandFormatter.notificationTitle(shortBreak))
+        assertEquals("00:45 · 课间休息", IslandFormatter.notificationTitle(shortBreak.copy(liveElapsedSeconds = 255)))
+        assertTrue(IslandFormatter.contentText(shortBreak).contains("2/4"))
+
+        val longBreak = LiveIslandPayload(
+            sessionId = "b_long",
+            subject = "深度长休",
+            mode = "break",
+            plannedMinutes = 15,
+            status = "running",
+            liveElapsedSeconds = 300,
+            isLongBreak = true,
+            breakRoundInCycle = 4
+        )
+        assertEquals("10:00", IslandFormatter.shortCriticalText(longBreak))
+        assertEquals("长休中", IslandFormatter.collapsedLabel(longBreak))
+        assertEquals("🌿 深度长休", IslandFormatter.subText(longBreak))
+        assertTrue(IslandFormatter.contentTitle(longBreak).contains("深度长休"))
+        assertTrue(IslandFormatter.contentText(longBreak).contains("15 分钟"))
+    }
+
+    @Test
     fun reducerPreservesIslandPreferencesOnLogoutAndUnauthorized() {
         val state = AppUiState(
             isAuthenticated = true,
+            timerVibrationEnabled = true,
             floatingIslandEnabled = true,
             cutoutPreset = CutoutPreset.HONOR_PILL,
             vivoSuperxEnabled = false
         )
         val loggedOut = AppStateReducer.onLoggedOut(state)
+        assertTrue(loggedOut.timerVibrationEnabled)
         assertTrue(loggedOut.floatingIslandEnabled)
         assertEquals(CutoutPreset.HONOR_PILL, loggedOut.cutoutPreset)
         assertFalse(loggedOut.vivoSuperxEnabled)
 
         val unauth = AppStateReducer.onUnauthorized(state)
+        assertTrue(unauth.timerVibrationEnabled)
         assertTrue(unauth.floatingIslandEnabled)
         assertEquals(CutoutPreset.HONOR_PILL, unauth.cutoutPreset)
         assertFalse(unauth.vivoSuperxEnabled)

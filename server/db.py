@@ -182,17 +182,38 @@ def partner(conn, user):
     ).fetchone()
 
 
-TREE = ((0, "嫩芽萌动"), (100, "晨露小苗"), (300, "向阳枝桠"),
-        (650, "繁花初绽"), (1200, "星光树冠"), (2000, "双星守望树"))
+TREE = (
+    (0, "嫩芽萌动"),
+    (300, "晨露小苗"),
+    (1500, "向阳枝桠"),
+    (5000, "繁花初绽"),
+    (12000, "星光树冠"),
+    (24000, "双星守望树"),
+)
+TREE_RING_BASE = TREE[-1][0]
+TREE_RING_STEP = 8000
+
+
+def tree_stage(earned: int) -> tuple[int, str, int, int]:
+    """Return (level, stage_name, current_stage_min_points, next_level_points)."""
+    safe = max(0, int(earned))
+    if safe >= TREE_RING_BASE:
+        extra_rings = (safe - TREE_RING_BASE) // TREE_RING_STEP
+        level = len(TREE) + extra_rings
+        stage_name = TREE[-1][1] if extra_rings == 0 else f"守望年轮·第{extra_rings}圈"
+        current_min = TREE_RING_BASE + extra_rings * TREE_RING_STEP
+        return level, stage_name, current_min, current_min + TREE_RING_STEP
+    level = sum(safe >= threshold for threshold, _ in TREE)
+    current_min, stage_name = TREE[level - 1]
+    return level, stage_name, current_min, TREE[level][0]
 
 
 def growth(conn, couple_id):
     row = conn.execute("SELECT * FROM couples WHERE id=? AND status='active'", (couple_id,)).fetchone()
     earned = row["total_starlight_earned"] if row else 0
-    level = sum(earned >= threshold for threshold, _ in TREE)
+    level, stage_name, _, next_points = tree_stage(earned)
     return {"starlight_points": row["starlight_points"] if row else 0, "tree_level": level,
-            "tree_stage_name": TREE[level - 1][1],
-            "next_level_points": TREE[level][0] if level < len(TREE) else 0}
+            "tree_stage_name": stage_name, "next_level_points": next_points}
 
 
 def adjust_points(conn, couple_id, delta):
@@ -201,3 +222,32 @@ def adjust_points(conn, couple_id, delta):
            total_starlight_earned=MAX(0,total_starlight_earned+?) WHERE id=?""",
         (delta, delta, couple_id),
     )
+
+
+def tree_details(conn, couple_id, user_id=None, partner_id=None):
+    row = conn.execute(
+        "SELECT total_starlight_earned FROM couples WHERE id=? AND status='active'",
+        (couple_id,),
+    ).fetchone()
+    earned = row["total_starlight_earned"] if row else 0
+    _, _, current_stage_min_points, next_level_points = tree_stage(earned)
+    points_to_next_level = max(0, next_level_points - earned)
+
+    def focus_minutes_for(uid):
+        if not couple_id or uid is None:
+            return 0
+        return conn.execute(
+            """SELECT COALESCE(SUM(duration_minutes),0) FROM focus_sessions
+               WHERE couple_id=? AND user_id=? AND status='completed'""",
+            (couple_id, uid),
+        ).fetchone()[0]
+
+    my_minutes = focus_minutes_for(user_id)
+    partner_minutes = focus_minutes_for(partner_id)
+    return {
+        "current_stage_min_points": current_stage_min_points,
+        "points_to_next_level": points_to_next_level,
+        "my_tree_focus_minutes": my_minutes,
+        "partner_tree_focus_minutes": partner_minutes,
+        "total_tree_focus_minutes": my_minutes + partner_minutes,
+    }

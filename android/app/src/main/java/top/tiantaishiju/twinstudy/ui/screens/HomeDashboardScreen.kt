@@ -1,11 +1,15 @@
 package top.tiantaishiju.twinstudy.ui.screens
 
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -73,11 +78,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -89,14 +97,18 @@ import top.tiantaishiju.twinstudy.data.AppUiState
 import top.tiantaishiju.twinstudy.data.CoupleOverview
 import top.tiantaishiju.twinstudy.data.CoupleSummary
 import top.tiantaishiju.twinstudy.data.EnergyTreeProgression
+import top.tiantaishiju.twinstudy.data.FocusSession
 import top.tiantaishiju.twinstudy.data.InviteResponse
 import top.tiantaishiju.twinstudy.data.NudgeItem
 import top.tiantaishiju.twinstudy.data.PartnerSlotSummary
 import top.tiantaishiju.twinstudy.data.PlanFilter
 import top.tiantaishiju.twinstudy.data.PlanFiltering
 import top.tiantaishiju.twinstudy.data.PlanTask
+import top.tiantaishiju.twinstudy.data.PlansResponse
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.data.TwinConstants
+import top.tiantaishiju.twinstudy.data.TwinHapticEvent
+import top.tiantaishiju.twinstudy.data.UserProfile
 import top.tiantaishiju.twinstudy.ui.components.EnergyTreeCanvas
 import top.tiantaishiju.twinstudy.ui.components.PulsingDot
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
@@ -105,10 +117,16 @@ import top.tiantaishiju.twinstudy.ui.components.TwinErrorBanner
 import top.tiantaishiju.twinstudy.ui.components.TwinLoadingCard
 import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
+import top.tiantaishiju.twinstudy.ui.components.TwinTag
+import top.tiantaishiju.twinstudy.ui.components.TwinTone
 import top.tiantaishiju.twinstudy.ui.components.TwinTopBar
 import top.tiantaishiju.twinstudy.ui.components.formatFriendlyEpoch
 import top.tiantaishiju.twinstudy.ui.components.formatRemainingInvite
+import top.tiantaishiju.twinstudy.ui.haptics.NoOpTwinHapticPerformer
+import top.tiantaishiju.twinstudy.ui.haptics.TwinHapticPerformer
+import top.tiantaishiju.twinstudy.ui.haptics.rememberTwinHaptics
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
+import top.tiantaishiju.twinstudy.ui.theme.TwinStudyTheme
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -121,15 +139,21 @@ fun HomeDashboardScreen(
 ) {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    var showCreatePlanSheet by rememberSaveable { mutableStateOf(false) }
-    var editingPlan by remember { mutableStateOf<PlanTask?>(null) }
     val listState = rememberLazyListState()
+    val haptics = rememberTwinHaptics()
 
     LaunchedEffect(openPairing, uiState.overview) {
         if (openPairing && uiState.overview != null) {
             listState.scrollToItem(0)
             onPairingOpened()
         }
+    }
+
+    // Consume one-shot tree haptic cues from AppStateReducer
+    LaunchedEffect(uiState.pendingTreeHaptic) {
+        val event = uiState.pendingTreeHaptic ?: return@LaunchedEffect
+        haptics.perform(event)
+        repository.consumePendingTreeHaptic()
     }
 
     // Poll overview every 10s while on HomeDashboardScreen in STARTED state
@@ -143,8 +167,84 @@ fun HomeDashboardScreen(
         }
     }
 
+    HomeDashboardContent(
+        uiState = uiState,
+        listState = listState,
+        haptics = haptics,
+        onRefresh = { scope.launch { repository.refreshOverviewAndPlans(showSpinner = false) } },
+        onRetryDashboard = { scope.launch { repository.refreshOverviewAndPlans(showSpinner = true) } },
+        onAckNudge = { nudgeId, reply -> scope.launch { repository.ackNudge(nudgeId, reply) } },
+        onGenerateInvite = { scope.launch { repository.generateInviteCode() } },
+        onBindCode = { code -> scope.launch { repository.bindPartnerCode(code) } },
+        onCopiedInvite = { repository.showSnackbar("邀请码已复制，快发给 Ta 吧") },
+        onSelectPlanFilter = { filter -> repository.setPlanFilter(filter) },
+        onTogglePlan = { task -> scope.launch { repository.togglePlan(task) } },
+        onDeletePlan = { task -> scope.launch { repository.deletePlan(task) } },
+        onSubmitCreatePlan = { title, category, planScope, targetMinutes, requestKey, note, onSuccess ->
+            scope.launch {
+                val res = repository.createPlan(title, category, planScope, targetMinutes, requestKey, note)
+                if (res.isSuccess) {
+                    if (uiState.selectedPlanFilter != PlanFilter.ALL) {
+                        repository.setPlanFilter(if (planScope == "shared") PlanFilter.SHARED else PlanFilter.MINE)
+                    }
+                    onSuccess()
+                }
+            }
+        },
+        onSubmitEditPlan = { planId, title, category, targetMinutes, note, onSuccess ->
+            scope.launch {
+                val res = repository.updatePlan(planId, title, category, targetMinutes, note)
+                if (res.isSuccess) {
+                    onSuccess()
+                }
+            }
+        },
+        onJumpToFocus = onJumpToFocus
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun HomeDashboardContent(
+    uiState: AppUiState,
+    listState: LazyListState = rememberLazyListState(),
+    haptics: TwinHapticPerformer = NoOpTwinHapticPerformer,
+    onRefresh: () -> Unit = {},
+    onRetryDashboard: () -> Unit = {},
+    onAckNudge: (nudgeId: String, reply: String?) -> Unit = { _, _ -> },
+    onGenerateInvite: () -> Unit = {},
+    onBindCode: (String) -> Unit = {},
+    onCopiedInvite: () -> Unit = {},
+    onSelectPlanFilter: (PlanFilter) -> Unit = {},
+    onTogglePlan: (PlanTask) -> Unit = {},
+    onDeletePlan: (PlanTask) -> Unit = {},
+    onSubmitCreatePlan: (
+        title: String,
+        category: String,
+        scope: String,
+        targetMinutes: Int,
+        requestKey: String,
+        note: String,
+        onSuccess: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSubmitEditPlan: (
+        planId: String,
+        title: String,
+        category: String,
+        targetMinutes: Int,
+        note: String,
+        onSuccess: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onJumpToFocus: (String) -> Unit = {}
+) {
+    var showCreatePlanSheet by rememberSaveable { mutableStateOf(false) }
+    var editingPlan by remember { mutableStateOf<PlanTask?>(null) }
+
     val overview = uiState.overview
     val myUserId = overview?.me?.profile?.id.orEmpty()
+    val isSelfFocusing = overview?.me?.activeFocus?.isActive == true
+    val isPartnerFocusing = overview?.partner?.activeFocus?.isActive == true
+
     val filteredTasks = remember(uiState.plans, myUserId, uiState.selectedPlanFilter) {
         PlanFiltering.filterTasks(uiState.plans, myUserId, uiState.selectedPlanFilter)
     }
@@ -164,7 +264,10 @@ fun HomeDashboardScreen(
             subtitle = headerSubtitle,
             trailing = {
                 IconButton(
-                    onClick = { scope.launch { repository.refreshOverviewAndPlans(showSpinner = false) } }
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        onRefresh()
+                    }
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
@@ -187,7 +290,10 @@ fun HomeDashboardScreen(
                 item(key = "error") {
                     TwinErrorBanner(
                         message = uiState.dashboardError,
-                        onRetry = { scope.launch { repository.refreshOverviewAndPlans(showSpinner = true) } }
+                        onRetry = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            onRetryDashboard()
+                        }
                     )
                 }
             }
@@ -211,7 +317,8 @@ fun HomeDashboardScreen(
                             nudge = latestUnread,
                             unreadCount = overview.unreadNudges.size,
                             onAck = { reply ->
-                                scope.launch { repository.ackNudge(latestUnread.id, reply) }
+                                haptics.perform(TwinHapticEvent.TASK_CHECK)
+                                onAckNudge(latestUnread.id, reply)
                             }
                         )
                     }
@@ -228,14 +335,28 @@ fun HomeDashboardScreen(
                         CouplePairingCard(
                             invite = uiState.activeInvite,
                             isBusy = uiState.isPairingBusy,
-                            onGenerateInvite = { scope.launch { repository.generateInviteCode() } },
-                            onBindCode = { code -> scope.launch { repository.bindPartnerCode(code) } },
-                            onCopied = { repository.showSnackbar("邀请码已复制，快发给 Ta 吧") }
+                            onGenerateInvite = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                onGenerateInvite()
+                            },
+                            onBindCode = { code ->
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                onBindCode(code)
+                            },
+                            onCopied = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                onCopiedInvite()
+                            }
                         )
                     }
                 } else {
                     item(key = "tree") {
-                        EnergyTreeCard(couple = overview.couple)
+                        EnergyTreeCard(
+                            couple = overview.couple,
+                            isSelfFocusing = isSelfFocusing,
+                            isPartnerFocusing = isPartnerFocusing,
+                            levelUpTrigger = uiState.treeLevelUpCueVersion
+                        )
                     }
                 }
             }
@@ -258,7 +379,10 @@ fun HomeDashboardScreen(
                             color = TwinColors.SageContainer,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { showCreatePlanSheet = true }
+                                .clickable {
+                                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                    showCreatePlanSheet = true
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -293,7 +417,10 @@ fun HomeDashboardScreen(
                             val selected = uiState.selectedPlanFilter == filter
                             FilterChip(
                                 selected = selected,
-                                onClick = { repository.setPlanFilter(filter) },
+                                onClick = {
+                                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                    onSelectPlanFilter(filter)
+                                },
                                 label = {
                                     Text(
                                         text = filter.label,
@@ -331,7 +458,10 @@ fun HomeDashboardScreen(
                         description = emptyMsg,
                         actionLabel = if (uiState.selectedPlanFilter != PlanFilter.PARTNER) "+ 添加学习计划" else null,
                         onAction = if (uiState.selectedPlanFilter != PlanFilter.PARTNER) {
-                            { showCreatePlanSheet = true }
+                            {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                showCreatePlanSheet = true
+                            }
                         } else null
                     )
                 }
@@ -344,10 +474,23 @@ fun HomeDashboardScreen(
                         isPaired = overview?.couple != null,
                         canToggle = canToggle,
                         canManage = canManage,
-                        onToggle = { scope.launch { repository.togglePlan(task) } },
-                        onEdit = { editingPlan = task },
-                        onDelete = { scope.launch { repository.deletePlan(task) } },
-                        onStartFocus = { onJumpToFocus(task.id) }
+                        haptics = haptics,
+                        onToggle = {
+                            haptics.perform(TwinHapticEvent.TASK_CHECK)
+                            onTogglePlan(task)
+                        },
+                        onEdit = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            editingPlan = task
+                        },
+                        onDelete = {
+                            haptics.perform(TwinHapticEvent.WARNING_REJECT)
+                            onDeletePlan(task)
+                        },
+                        onStartFocus = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            onJumpToFocus(task.id)
+                        }
                     )
                 }
             }
@@ -371,27 +514,19 @@ fun HomeDashboardScreen(
                 isPaired = overview?.couple != null,
                 defaultShared = uiState.selectedPlanFilter == PlanFilter.SHARED,
                 saving = uiState.isSavingPlan,
+                haptics = haptics,
                 onDismiss = {
                     showCreatePlanSheet = false
                     editingPlan = null
                 },
                 onSubmitCreate = { title, category, planScope, targetMinutes, requestKey, note ->
-                    scope.launch {
-                        val res = repository.createPlan(title, category, planScope, targetMinutes, requestKey, note)
-                        if (res.isSuccess) {
-                            if (uiState.selectedPlanFilter != PlanFilter.ALL) {
-                                repository.setPlanFilter(if (planScope == "shared") PlanFilter.SHARED else PlanFilter.MINE)
-                            }
-                            showCreatePlanSheet = false
-                        }
+                    onSubmitCreatePlan(title, category, planScope, targetMinutes, requestKey, note) {
+                        showCreatePlanSheet = false
                     }
                 },
                 onSubmitEdit = { planId, title, category, targetMinutes, note ->
-                    scope.launch {
-                        val res = repository.updatePlan(planId, title, category, targetMinutes, note)
-                        if (res.isSuccess) {
-                            editingPlan = null
-                        }
+                    onSubmitEditPlan(planId, title, category, targetMinutes, note) {
+                        editingPlan = null
                     }
                 }
             )
@@ -695,6 +830,38 @@ private fun CouplePairingCard(
             style = MaterialTheme.typography.bodySmall,
             color = TwinColors.InkSecondary
         )
+        Spacer(modifier = Modifier.height(10.dp))
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = TwinColors.SageContainer.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, TwinColors.SagePrimary.copy(alpha = 0.16f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EnergyTreeCanvas(
+                    treeLevel = 1,
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "🌱 配对后即可共同领养并培育双人星光树",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TwinColors.SagePrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "每一次专注与打卡，都能让树苗一路长成双星守望树并续写守望年轮。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TwinColors.InkSecondary
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(14.dp))
 
         if (invite != null) {
@@ -788,18 +955,33 @@ private fun CouplePairingCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EnergyTreeCard(couple: CoupleSummary) {
+private fun EnergyTreeCard(
+    couple: CoupleSummary,
+    isSelfFocusing: Boolean,
+    isPartnerFocusing: Boolean,
+    levelUpTrigger: Int
+) {
     val growthPoints = couple.totalStarlightEarned ?: couple.starlightPoints
+    val nextPts = couple.nextLevelPoints.takeIf { it > 0 }
+        ?: EnergyTreeProgression.stageForLevel(couple.treeLevel).nextPoints
     val fractionTarget = EnergyTreeProgression.levelProgressFraction(
         treeLevel = couple.treeLevel,
         starlightPoints = growthPoints,
-        nextLevelPoints = couple.nextLevelPoints
+        nextLevelPoints = nextPts
     )
     val animatedFraction by animateFloatAsState(
         targetValue = fractionTarget,
         animationSpec = tween(500),
         label = "treeBar"
     )
+    val totalFocusMins = couple.totalTreeFocusMinutes
+        .takeIf { it > 0 || (couple.myTreeFocusMinutes + couple.partnerTreeFocusMinutes) == 0 }
+        ?: (couple.myTreeFocusMinutes + couple.partnerTreeFocusMinutes)
+    val myShare = if (totalFocusMins > 0) {
+        (couple.myTreeFocusMinutes.toFloat() / totalFocusMins.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0.5f
+    }
 
     TwinCard {
         Row(
@@ -808,6 +990,9 @@ private fun EnergyTreeCard(couple: CoupleSummary) {
         ) {
             EnergyTreeCanvas(
                 treeLevel = couple.treeLevel,
+                isFocusing = isSelfFocusing,
+                partnerFocusing = isPartnerFocusing,
+                levelUpTrigger = levelUpTrigger,
                 modifier = Modifier.size(86.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -862,30 +1047,71 @@ private fun EnergyTreeCard(couple: CoupleSummary) {
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "今日合力专注 ${couple.todayCombinedMinutes} 分钟",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = TwinColors.InkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                Text(
+                    text = "成长值 $growthPoints/$nextPts · 今日 ${couple.todayCombinedMinutes}m",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = TwinColors.InkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (couple.coStudyBonusUnlocked) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TwinTag(text = "同频共学加成 +20✨", tone = TwinTone.Starlight)
+                }
+            }
+        }
+
+        // Full-width dual-partner focus contribution bar (360dp @ 1.3x safe)
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "我专注 ${couple.myTreeFocusMinutes}m",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.Medium
+                ),
+                color = TwinColors.SagePrimary
+            )
+            Text(
+                text = "Ta 专注 ${couple.partnerTreeFocusMinutes}m",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.Medium
+                ),
+                color = TwinColors.CoralPartner
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(TwinColors.SurfaceMuted)
+        ) {
+            if (totalFocusMins > 0) {
+                if (myShare > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(myShare.coerceAtLeast(0.01f))
+                            .height(6.dp)
+                            .background(TwinColors.SagePrimary)
                     )
-                    if (couple.coStudyBonusUnlocked) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "同频共学加成 +15✨",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = TwinColors.AmberStarlight,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                }
+                val partnerShare = 1f - myShare
+                if (partnerShare > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(partnerShare.coerceAtLeast(0.01f))
+                            .height(6.dp)
+                            .background(TwinColors.CoralPartner)
+                    )
                 }
             }
         }
@@ -899,6 +1125,7 @@ private fun PlanTaskCard(
     isPaired: Boolean,
     canToggle: Boolean,
     canManage: Boolean,
+    haptics: TwinHapticPerformer,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -906,6 +1133,28 @@ private fun PlanTaskCard(
 ) {
     var confirmDelete by rememberSaveable(task.id) { mutableStateOf(false) }
     val checked = if (canToggle) task.myCompleted else task.partnerCompleted
+    val animatorsEnabled = !LocalInspectionMode.current && ValueAnimator.areAnimatorsEnabled()
+    val checkScale = remember { Animatable(1f) }
+    var previousChecked by remember(task.id) { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked != previousChecked) {
+            previousChecked = checked
+            if (animatorsEnabled) {
+                checkScale.snapTo(0.84f)
+                checkScale.animateTo(
+                    targetValue = 1.15f,
+                    animationSpec = tween(durationMillis = 110)
+                )
+                checkScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
+    }
 
     TwinCard(
         containerColor = TwinColors.SurfaceCard,
@@ -925,6 +1174,10 @@ private fun PlanTaskCard(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
+                        .graphicsLayer {
+                            scaleX = checkScale.value
+                            scaleY = checkScale.value
+                        }
                         .clip(CircleShape)
                         .background(
                             when {
@@ -1035,7 +1288,13 @@ private fun PlanTaskCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = { confirmDelete = true }, modifier = Modifier.size(34.dp)) {
+                IconButton(
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        confirmDelete = true
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "删除计划",
@@ -1059,7 +1318,10 @@ private fun PlanTaskCard(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
+                TextButton(onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    confirmDelete = false
+                }) {
                     Text("保留计划", color = TwinColors.SagePrimary)
                 }
             }
@@ -1112,6 +1374,7 @@ private fun PlanEditorSheetContent(
     isPaired: Boolean,
     defaultShared: Boolean,
     saving: Boolean,
+    haptics: TwinHapticPerformer,
     onDismiss: () -> Unit,
     onSubmitCreate: (title: String, category: String, scope: String, targetMinutes: Int, requestKey: String, note: String) -> Unit,
     onSubmitEdit: (planId: String, title: String, category: String, targetMinutes: Int, note: String) -> Unit
@@ -1168,7 +1431,10 @@ private fun PlanEditorSheetContent(
                 val selected = category == cat
                 FilterChip(
                     selected = selected,
-                    onClick = { category = cat },
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        category = cat
+                    },
                     label = { Text(cat) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = TwinColors.SageContainer,
@@ -1188,7 +1454,10 @@ private fun PlanEditorSheetContent(
             ) {
                 FilterChip(
                     selected = planScope == "personal",
-                    onClick = { planScope = "personal" },
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        planScope = "personal"
+                    },
                     label = { Text("个人计划") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = TwinColors.SageContainer,
@@ -1198,7 +1467,10 @@ private fun PlanEditorSheetContent(
                 FilterChip(
                     selected = planScope == "shared",
                     enabled = isPaired,
-                    onClick = { planScope = "shared" },
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        planScope = "shared"
+                    },
                     label = { Text(if (isPaired) "双人共同约定" else "双人共同约定（需先配对）") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = TwinColors.CoralContainer,
@@ -1222,7 +1494,10 @@ private fun PlanEditorSheetContent(
                 val selected = targetMinutes == mins
                 FilterChip(
                     selected = selected,
-                    onClick = { targetMinutes = mins },
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        targetMinutes = mins
+                    },
                     label = { Text("${mins}m") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = TwinColors.AmberContainer,
@@ -1249,7 +1524,10 @@ private fun PlanEditorSheetContent(
         ) {
             TwinSecondaryButton(
                 text = "取消",
-                onClick = onDismiss,
+                onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    onDismiss()
+                },
                 modifier = Modifier.weight(1f)
             )
             TwinPrimaryButton(
@@ -1262,10 +1540,13 @@ private fun PlanEditorSheetContent(
                 onClick = {
                     val trimmed = title.trim()
                     if (trimmed.isEmpty()) {
+                        haptics.perform(TwinHapticEvent.WARNING_REJECT)
                         errorMsg = "请先输入计划标题"
                     } else if (editingTask != null) {
+                        haptics.perform(TwinHapticEvent.TASK_CHECK)
                         onSubmitEdit(editingTask.id, trimmed, category, targetMinutes, note.trim())
                     } else {
+                        haptics.perform(TwinHapticEvent.TASK_CHECK)
                         onSubmitCreate(trimmed, category, planScope, targetMinutes, requestKey, note.trim())
                     }
                 },
@@ -1273,5 +1554,79 @@ private fun PlanEditorSheetContent(
             )
         }
         Spacer(modifier = Modifier.height(18.dp))
+    }
+}
+
+private fun sampleHomeUiState(paired: Boolean = true): AppUiState {
+    val me = PartnerSlotSummary(
+        profile = UserProfile("u1", "alice", "小绿", "🦊", "上岸", 120, if (paired) "c1" else null),
+        todayFocusMinutes = 45,
+        todayTasksDone = 2,
+        todayTasksTotal = 3,
+        streakDays = 7,
+        activeFocus = if (paired) FocusSession("s1", "u1", "c1", null, "高数", "pomodoro", 25, "running", 0.0, 0.0, 0, 600, null, 0, "") else null,
+        liveStatusText = if (paired) "专注高数中" else "休息中"
+    )
+    val partner = if (paired) {
+        PartnerSlotSummary(
+            profile = UserProfile("u2", "bob", "小橘", "🐰", "坚持", 120, "c1"),
+            todayFocusMinutes = 50,
+            todayTasksDone = 1,
+            todayTasksTotal = 2,
+            streakDays = 5,
+            activeFocus = null,
+            liveStatusText = "休息中"
+        )
+    } else null
+    val couple = if (paired) {
+        CoupleSummary(
+            id = "c1",
+            starlightPoints = 620,
+            treeLevel = 3,
+            treeStageName = "向阳枝桠",
+            nextLevelPoints = 5000,
+            pairedDays = 14,
+            todayCombinedMinutes = 95,
+            coStudyBonusUnlocked = true,
+            totalStarlightEarned = 2420,
+            currentStageMinPoints = 1500,
+            pointsToNextLevel = 2580,
+            myTreeFocusMinutes = 1240,
+            partnerTreeFocusMinutes = 980,
+            totalTreeFocusMinutes = 2220
+        )
+    } else null
+    val tasks = listOf(
+        PlanTask("p1", if (paired) "c1" else null, "u1", if (paired) "shared" else "personal", "高数真题一套", "专业课", 45, "2026-12-05", "重点复盘错题", true, false, 0.0),
+        PlanTask("p2", null, "u1", "personal", "背诵 50 个核心单词", "英语", 25, "2026-12-05", "", false, false, 0.0)
+    )
+    return AppUiState(
+        isAuthenticated = true,
+        overview = CoupleOverview("2026-12-05", me, partner, couple, emptyList(), null),
+        plans = PlansResponse("2026-12-05", tasks.filter { !it.isShared }, emptyList(), tasks.filter { it.isShared })
+    )
+}
+
+@Preview(name = "360dp_1x", widthDp = 360, fontScale = 1.0f, showBackground = true)
+@Composable
+private fun HomeDashboardPreview1x() {
+    TwinStudyTheme {
+        HomeDashboardContent(uiState = sampleHomeUiState(paired = true))
+    }
+}
+
+@Preview(name = "360dp_1_3x", widthDp = 360, fontScale = 1.3f, showBackground = true)
+@Composable
+private fun HomeDashboardPreview1_3x() {
+    TwinStudyTheme {
+        HomeDashboardContent(uiState = sampleHomeUiState(paired = true))
+    }
+}
+
+@Preview(name = "360dp_1_3x_unpaired", widthDp = 360, fontScale = 1.3f, showBackground = true)
+@Composable
+private fun HomeDashboardUnpairedPreview() {
+    TwinStudyTheme {
+        HomeDashboardContent(uiState = sampleHomeUiState(paired = false))
     }
 }

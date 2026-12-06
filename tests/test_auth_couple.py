@@ -105,7 +105,7 @@ def test_unbind_rebind_separates_records_and_preserves_personal_history(api, pai
     new = plan(c, "shared")
     api("POST", f"/plans/{new['id']}/toggle", a)
     undo = api("POST", f"/plans/{own['id']}/toggle", a, {"completed": False})
-    assert undo["starlight_points"] == 10 and undo["points_delta"] == 0
+    assert undo["starlight_points"] == 5 and undo["points_delta"] == 0
 
 
 def test_two_users_race_to_bind_one_invite(api, client, register, race):

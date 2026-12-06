@@ -85,7 +85,7 @@ object LiveIslandNotificationBuilder {
         fun construct(withVivoExtras: Boolean): Notification {
             val progressPermille = payload.progressPermille
             val primaryColor = when {
-                payload.isPaused -> COLOR_AMBER_INT
+                payload.isBreak || payload.isPaused -> COLOR_AMBER_INT
                 payload.isCoStudying -> COLOR_CORAL_INT
                 else -> COLOR_SAGE_INT
             }
@@ -158,7 +158,7 @@ object LiveIslandNotificationBuilder {
                 builder
                     .setShowWhen(true)
                     .setUsesChronometer(true)
-                    .setChronometerCountDown(payload.isPomodoro)
+                    .setChronometerCountDown(payload.isCountdown)
                     .setWhen(IslandFormatter.computeChronometerBaseWallMs(payload, nowWallMs))
             } else {
                 builder
@@ -171,6 +171,14 @@ object LiveIslandNotificationBuilder {
                     Notification.Action.Builder(
                         Icon.createWithResource(context, R.drawable.ic_notification_leaf),
                         "结束预览",
+                        finishOrStopIntent
+                    ).build()
+                )
+            } else if (payload.isBreak) {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, R.drawable.ic_notification_leaf),
+                        "跳过休息",
                         finishOrStopIntent
                     ).build()
                 )
@@ -227,7 +235,7 @@ object LiveIslandNotificationBuilder {
         nowWallMs: Long
     ): BuiltIslandNotification {
         val primaryColor = when {
-            payload.isPaused -> COLOR_AMBER_INT
+            payload.isBreak || payload.isPaused -> COLOR_AMBER_INT
             payload.isCoStudying -> COLOR_CORAL_INT
             else -> COLOR_SAGE_INT
         }
@@ -252,7 +260,7 @@ object LiveIslandNotificationBuilder {
             builder
                 .setShowWhen(true)
                 .setUsesChronometer(true)
-                .setChronometerCountDown(payload.isPomodoro)
+                .setChronometerCountDown(payload.isCountdown)
                 .setWhen(IslandFormatter.computeChronometerBaseWallMs(payload, nowWallMs))
         } else {
             builder
@@ -264,6 +272,12 @@ object LiveIslandNotificationBuilder {
             builder.addAction(
                 R.drawable.ic_notification_leaf,
                 "结束预览",
+                finishOrStopIntent
+            )
+        } else if (payload.isBreak) {
+            builder.addAction(
+                R.drawable.ic_notification_leaf,
+                "跳过休息",
                 finishOrStopIntent
             )
         } else {
@@ -335,31 +349,37 @@ object LiveIslandNotificationBuilder {
         if (scene.isBlank()) return Bundle()
         val icon = Icon.createWithResource(context, R.drawable.ic_notification_leaf)
         val status = when {
+            payload.isBreak -> if (payload.isLongBreak) "深度长休" else "课间休息"
             payload.isPaused -> "已暂停"
             payload.isCoStudying -> "同频专注"
             else -> "专注中"
         }
         val accent = when {
-            payload.isPaused -> COLOR_AMBER_INT
+            payload.isBreak || payload.isPaused -> COLOR_AMBER_INT
             payload.isCoStudying -> COLOR_CORAL_INT
             else -> COLOR_SAGE_INT
         }
-        val minutes = if (payload.isPomodoro) (payload.remainingSeconds + 59) / 60 else payload.liveElapsedSeconds / 60
+        val minutes = if (payload.isCountdown) (payload.remainingSeconds + 59) / 60 else payload.liveElapsedSeconds / 60
         val time = if (payload.isPaused) "暂停" else "${minutes}分"
+        val baseTitle = if (payload.isBreak) (if (payload.isLongBreak) "深度长休" else "课间休息") else payload.subject
         val base = Bundle().apply {
             putParcelable("notification.superx.baseInfos.icon", icon)
-            putCharSequence("notification.superx.baseInfos.title", payload.subject)
+            putCharSequence("notification.superx.baseInfos.title", baseTitle)
             putCharSequence("notification.superx.baseInfos.content", status)
         }
         val card = Bundle().apply {
-            putString("notification.superx.infos.describe", if (payload.isPomodoro) "剩余时间" else "已专注")
+            putString("notification.superx.infos.describe", when {
+                payload.isBreak -> "休息剩余"
+                payload.isPomodoro -> "剩余时间"
+                else -> "已专注"
+            })
             putString("notification.superx.infos.coreInfo", time)
             putParcelable("notification.superx.infos.image", icon)
         }
         val small = Bundle().apply {
             putParcelable("notification.superx.shortInfos.image", icon)
             putParcelable("notification.superx.shortInfos.imageClickResp", openAppIntent)
-            putString("notification.superx.shortInfos.describeShort", payload.subject)
+            putString("notification.superx.shortInfos.describeShort", baseTitle)
             putString("notification.superx.shortInfos.coreInfoShort", time)
         }
         val capsule = Bundle().apply {

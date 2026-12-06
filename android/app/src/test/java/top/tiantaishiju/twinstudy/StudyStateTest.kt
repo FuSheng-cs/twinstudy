@@ -7,18 +7,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.tiantaishiju.twinstudy.data.AppStateReducer
 import top.tiantaishiju.twinstudy.data.AppUiState
+import top.tiantaishiju.twinstudy.data.CoupleOverview
+import top.tiantaishiju.twinstudy.data.CoupleSummary
+import top.tiantaishiju.twinstudy.data.FinishFocusResult
 import top.tiantaishiju.twinstudy.data.FocusSession
 import top.tiantaishiju.twinstudy.data.FocusStateResponse
 import top.tiantaishiju.twinstudy.data.NudgeDeduplicator
 import top.tiantaishiju.twinstudy.data.NudgeItem
+import top.tiantaishiju.twinstudy.data.PartnerSlotSummary
 import top.tiantaishiju.twinstudy.data.PlanFilter
 import top.tiantaishiju.twinstudy.data.PlanFiltering
 import top.tiantaishiju.twinstudy.data.PlanTask
 import top.tiantaishiju.twinstudy.data.PlansResponse
+import top.tiantaishiju.twinstudy.data.PomodoroBreakState
 import top.tiantaishiju.twinstudy.data.RewardCatalog
 import top.tiantaishiju.twinstudy.data.RewardCoupon
 import top.tiantaishiju.twinstudy.data.RewardFilter
+import top.tiantaishiju.twinstudy.data.TreeSyncSnapshot
+import top.tiantaishiju.twinstudy.data.TreeVisualCue
+import top.tiantaishiju.twinstudy.data.TwinFeedbackEngine
+import top.tiantaishiju.twinstudy.data.TwinHapticEvent
 import top.tiantaishiju.twinstudy.data.UrlSanitizer
+import top.tiantaishiju.twinstudy.data.UserProfile
 import top.tiantaishiju.twinstudy.ui.components.formatFriendlyEpoch
 import java.time.LocalDate
 import java.time.ZoneId
@@ -169,5 +179,278 @@ class StudyStateTest {
         assertEquals("09:15", formatFriendlyEpoch(todayTs, today))
         assertEquals("昨天 22:40", formatFriendlyEpoch(yesterdayTs, today))
         assertEquals("12-02 08:05", formatFriendlyEpoch(olderTs, today))
+    }
+
+    @Test
+    fun twinFeedbackEngineEvaluatesTransitionsAndDeduplicatesPolls() {
+        val base = TreeSyncSnapshot("c_1", treeLevel = 1, growthPoints = 250)
+
+        // Null current -> NONE
+        val nullCue = TwinFeedbackEngine.evaluateTreeTransition(base, null)
+        assertNull(nullCue.haptic)
+        assertEquals(TreeVisualCue.NONE, nullCue.visual)
+        assertNull(nullCue.leveledUpTo)
+
+        // Baseline sync (previous == null) -> NONE, no false burst
+        val baselineCue = TwinFeedbackEngine.evaluateTreeTransition(null, base.copy(treeLevel = 3, growthPoints = 1800))
+        assertNull(baselineCue.haptic)
+        assertEquals(TreeVisualCue.NONE, baselineCue.visual)
+
+        // Rebind to different couple -> baseline sync, no false burst
+        val rebindCue = TwinFeedbackEngine.evaluateTreeTransition(
+            base.copy(coupleId = "c_old", treeLevel = 4),
+            base.copy(coupleId = "c_new", treeLevel = 1)
+        )
+        assertNull(rebindCue.haptic)
+        assertEquals(TreeVisualCue.NONE, rebindCue.visual)
+
+        // Nourish glow (points grew without level up)
+        val nourish = TwinFeedbackEngine.evaluateTreeTransition(base, base.copy(growthPoints = 280))
+        assertNull(nourish.haptic)
+        assertEquals(TreeVisualCue.NOURISH_GLOW, nourish.visual)
+
+        // Stage-up triggers STAGE_UP_BURST + TREE_LEVEL_UP (including Lv.6 -> Lv.7 annual rings)
+        val levelUp = TwinFeedbackEngine.evaluateTreeTransition(
+            base.copy(growthPoints = 290),
+            base.copy(treeLevel = 2, growthPoints = 320)
+        )
+        assertEquals(TwinHapticEvent.TREE_LEVEL_UP, levelUp.haptic)
+        assertEquals(TreeVisualCue.STAGE_UP_BURST, levelUp.visual)
+        assertEquals(2, levelUp.leveledUpTo)
+
+        val ringUp = TwinFeedbackEngine.evaluateTreeTransition(
+            TreeSyncSnapshot("c_1", treeLevel = 6, growthPoints = 31980),
+            TreeSyncSnapshot("c_1", treeLevel = 7, growthPoints = 32030)
+        )
+        assertEquals(TwinHapticEvent.TREE_LEVEL_UP, ringUp.haptic)
+        assertEquals(TreeVisualCue.STAGE_UP_BURST, ringUp.visual)
+        assertEquals(7, ringUp.leveledUpTo)
+
+        // Repeated identical poll -> NONE
+        val dup = TwinFeedbackEngine.evaluateTreeTransition(base, base)
+        assertNull(dup.haptic)
+        assertEquals(TreeVisualCue.NONE, dup.visual)
+
+        // Focus settle cue deduplication
+        val session = FocusSession("f_10", "u_1", "c_1", null, "高数", "pomodoro", 25, "completed", 1.0, 1.0, 1500, 1500, 2.0, 30, "")
+        val normalFinish = FinishFocusResult(session, 30, 0, 200, 1, "嫩芽萌动", 1, false, 300, 200, 5)
+        val levelUpFinish = FinishFocusResult(session.copy(id = "f_11"), 30, 0, 310, 2, "晨露小苗", 1, true, 1500, 310, 5)
+
+        assertNull(TwinFeedbackEngine.evaluateFocusSettleCue(null, null))
+        assertEquals(TwinHapticEvent.FOCUS_SETTLE, TwinFeedbackEngine.evaluateFocusSettleCue(null, normalFinish))
+        assertNull(TwinFeedbackEngine.evaluateFocusSettleCue("f_10", normalFinish))
+        assertEquals(TwinHapticEvent.TREE_LEVEL_UP, TwinFeedbackEngine.evaluateFocusSettleCue("f_10", levelUpFinish, lastCelebratedTreeLevel = 1))
+        assertNull(TwinFeedbackEngine.evaluateFocusSettleCue("f_10", levelUpFinish, lastCelebratedTreeLevel = 2))
+        assertNull(TwinFeedbackEngine.evaluateFocusSettleCue("f_11", levelUpFinish))
+    }
+
+    @Test
+    fun appStateReducerManagesTreeSyncAndReset() {
+        val meSlot = PartnerSlotSummary(
+            profile = UserProfile("u_1", "ming", "阿明", "🦊", "", 120, "c_1"),
+            todayFocusMinutes = 20, todayTasksDone = 1, todayTasksTotal = 2, streakDays = 1,
+            activeFocus = null, liveStatusText = "今天已专注 20 分钟"
+        )
+        val partnerSlot = PartnerSlotSummary(
+            profile = UserProfile("u_2", "xi", "小希", "🐰", "", 120, "c_1"),
+            todayFocusMinutes = 0, todayTasksDone = 0, todayTasksTotal = 1, streakDays = 1,
+            activeFocus = null, liveStatusText = "休息中"
+        )
+        val coupleLv1 = CoupleSummary(
+            id = "c_1", starlightPoints = 280, treeLevel = 1, treeStageName = "嫩芽萌动",
+            nextLevelPoints = 300, pairedDays = 1, todayCombinedMinutes = 20,
+            coStudyBonusUnlocked = false, totalStarlightEarned = 280
+        )
+        val overview1 = CoupleOverview("2026-12-05", meSlot, partnerSlot, coupleLv1, emptyList(), null)
+
+        // 1. Baseline sync sets lastCelebratedTreeLevel without emitting level-up cues
+        val s1 = AppStateReducer.onOverviewSynced(AppUiState(isAuthenticated = true), overview1, null)
+        assertEquals("c_1", s1.lastTreeSnapshot?.coupleId)
+        assertEquals(1, s1.lastCelebratedTreeLevel)
+        assertEquals(0, s1.treeLevelUpCueVersion)
+        assertNull(s1.pendingTreeHaptic)
+
+        // 2. Partner focus pushes tree to Lv.2 on next poll -> STAGE_UP_BURST + TREE_LEVEL_UP
+        val overviewLv2 = overview1.copy(
+            couple = coupleLv1.copy(totalStarlightEarned = 310, treeLevel = 2, treeStageName = "晨露小苗", nextLevelPoints = 1500)
+        )
+        val s2 = AppStateReducer.onOverviewSynced(s1, overviewLv2, null)
+        assertEquals(1, s2.treeLevelUpCueVersion)
+        assertEquals(2, s2.lastCelebratedTreeLevel)
+        assertEquals(TwinHapticEvent.TREE_LEVEL_UP, s2.pendingTreeHaptic)
+
+        // Consume pending haptic
+        val s2Consumed = AppStateReducer.consumePendingTreeHaptic(s2)
+        assertNull(s2Consumed.pendingTreeHaptic)
+
+        // 3. Repeated poll does not re-trigger
+        val s2Repeat = AppStateReducer.onOverviewSynced(s2Consumed, overviewLv2, null)
+        assertEquals(1, s2Repeat.treeLevelUpCueVersion)
+        assertNull(s2Repeat.pendingTreeHaptic)
+
+        // 4. Focus settle cue consumed tracking
+        val s4 = AppStateReducer.onFocusSettledCueConsumed(s2Repeat, "f_10", leveledUpTo = 3)
+        assertEquals("f_10", s4.lastSettledFeedbackSessionId)
+        assertEquals(3, s4.lastCelebratedTreeLevel)
+
+        // 5. Unbind (couple == null) clears lastTreeSnapshot, pendingTreeHaptic, lastCelebratedTreeLevel, and shared/partner filter
+        val unboundOverview = CoupleOverview("2026-12-05", meSlot, null, null, emptyList(), null)
+        val sUnbound = AppStateReducer.onOverviewSynced(
+            s4.copy(selectedPlanFilter = PlanFilter.SHARED, pendingTreeHaptic = TwinHapticEvent.TREE_LEVEL_UP),
+            unboundOverview,
+            null
+        )
+        assertNull(sUnbound.lastTreeSnapshot)
+        assertNull(sUnbound.pendingTreeHaptic)
+        assertEquals(0, sUnbound.lastCelebratedTreeLevel)
+        assertEquals(PlanFilter.ALL, sUnbound.selectedPlanFilter)
+
+        // Rebind to new couple at Lv.1 starts cleanly as baseline
+        val reboundOverview = overview1.copy(couple = coupleLv1.copy(id = "c_2", totalStarlightEarned = 0))
+        val sRebound = AppStateReducer.onOverviewSynced(sUnbound, reboundOverview, null)
+        assertEquals("c_2", sRebound.lastTreeSnapshot?.coupleId)
+        assertEquals(1, sRebound.lastCelebratedTreeLevel)
+        assertEquals(0, sRebound.treeLevelUpCueVersion - sUnbound.treeLevelUpCueVersion)
+        assertNull(sRebound.pendingTreeHaptic)
+
+        // 6. Logout & 401 reset all tree/feedback fields cleanly
+        val loggedOut = AppStateReducer.onLoggedOut(s4.copy(pendingTreeHaptic = TwinHapticEvent.TREE_LEVEL_UP))
+        assertNull(loggedOut.lastTreeSnapshot)
+        assertEquals(0, loggedOut.treeLevelUpCueVersion)
+        assertNull(loggedOut.pendingTreeHaptic)
+        assertNull(loggedOut.lastSettledFeedbackSessionId)
+        assertEquals(0, loggedOut.lastCelebratedTreeLevel)
+
+        val unauthorized = AppStateReducer.onUnauthorized(s4.copy(pendingTreeHaptic = TwinHapticEvent.TREE_LEVEL_UP))
+        assertNull(unauthorized.lastTreeSnapshot)
+        assertEquals(0, unauthorized.treeLevelUpCueVersion)
+        assertNull(unauthorized.pendingTreeHaptic)
+        assertNull(unauthorized.lastSettledFeedbackSessionId)
+        assertEquals(0, unauthorized.lastCelebratedTreeLevel)
+    }
+
+    @Test
+    fun focusLevelUpAndOverviewSyncNeverFireDoubleHapticInEitherOrder() {
+        val meSlot = PartnerSlotSummary(
+            profile = UserProfile("u_1", "ming", "阿明", "🦊", "", 120, "c_1"),
+            todayFocusMinutes = 25, todayTasksDone = 0, todayTasksTotal = 0, streakDays = 1,
+            activeFocus = null, liveStatusText = "今天已专注 25 分钟"
+        )
+        val coupleLv1 = CoupleSummary(
+            id = "c_1", starlightPoints = 280, treeLevel = 1, treeStageName = "嫩芽萌动",
+            nextLevelPoints = 300, pairedDays = 1, todayCombinedMinutes = 25,
+            coStudyBonusUnlocked = false, totalStarlightEarned = 280
+        )
+        val coupleLv2 = coupleLv1.copy(
+            starlightPoints = 310, treeLevel = 2, treeStageName = "晨露小苗",
+            nextLevelPoints = 1500, totalStarlightEarned = 310
+        )
+        val overviewLv1 = CoupleOverview("2026-12-05", meSlot, null, coupleLv1, emptyList(), null)
+        val overviewLv2 = CoupleOverview("2026-12-05", meSlot, null, coupleLv2, emptyList(), null)
+        val session = FocusSession("f_lvl", "u_1", "c_1", null, "高数", "pomodoro", 25, "completed", 1.0, 1.0, 1500, 1500, 2.0, 30, "")
+        val finishLv2 = FinishFocusResult(session, 30, 0, 310, 2, "晨露小苗", 1, true, 1500, 310, 5)
+
+        val baseline = AppStateReducer.onOverviewSynced(AppUiState(isAuthenticated = true), overviewLv1, null)
+
+        // Case A: FocusRoomScreen consumes finish cue first -> then onOverviewSynced arrives
+        val hapticA1 = TwinFeedbackEngine.evaluateFocusSettleCue(
+            baseline.lastSettledFeedbackSessionId,
+            finishLv2,
+            baseline.lastCelebratedTreeLevel
+        )
+        assertEquals(TwinHapticEvent.TREE_LEVEL_UP, hapticA1)
+        val afterConsumedA = AppStateReducer.onFocusSettledCueConsumed(baseline, "f_lvl", leveledUpTo = finishLv2.treeLevel)
+        assertEquals(2, afterConsumedA.lastCelebratedTreeLevel)
+
+        val afterSyncA = AppStateReducer.onOverviewSynced(afterConsumedA, overviewLv2, null)
+        // Visual cue still increments for EnergyTreeCanvas, but pendingTreeHaptic stays null (no duplicate haptic)
+        assertEquals(1, afterSyncA.treeLevelUpCueVersion)
+        assertNull(afterSyncA.pendingTreeHaptic)
+
+        // Case B: onOverviewSynced arrives first -> fires pendingTreeHaptic once, then evaluateFocusSettleCue returns null
+        val afterSyncB = AppStateReducer.onOverviewSynced(baseline, overviewLv2, null)
+        assertEquals(1, afterSyncB.treeLevelUpCueVersion)
+        assertEquals(2, afterSyncB.lastCelebratedTreeLevel)
+        assertEquals(TwinHapticEvent.TREE_LEVEL_UP, afterSyncB.pendingTreeHaptic)
+
+        val hapticB2 = TwinFeedbackEngine.evaluateFocusSettleCue(
+            afterSyncB.lastSettledFeedbackSessionId,
+            finishLv2,
+            afterSyncB.lastCelebratedTreeLevel
+        )
+        assertNull(hapticB2)
+    }
+
+    @Test
+    fun timerVibrationSettingGatesOnlyAutoFinishAndBreakEndNotManualSettle() {
+        val defaultState = AppUiState(isAuthenticated = true)
+        assertFalse(defaultState.timerVibrationEnabled)
+
+        val session = FocusSession("f_auto", "u_1", "c_1", null, "高数", "pomodoro", 25, "completed", 1.0, 1.0, 1500, 1500, 2.0, 30, "")
+        val manualFinish = FinishFocusResult(session, 30, 0, 120, 1, "嫩芽萌动", 1, false, 300, 120, 5, isAutoCompleted = false)
+        val autoFinish = manualFinish.copy(session = session.copy(id = "f_auto_2"), isAutoCompleted = true)
+        val autoLevelUp = autoFinish.copy(session = session.copy(id = "f_auto_3"), treeLevel = 2, leveledUp = true)
+
+        // Manual settle still fires normal UI haptic even when timerVibrationEnabled is OFF
+        assertEquals(
+            TwinHapticEvent.FOCUS_SETTLE,
+            TwinFeedbackEngine.evaluateFocusSettleCue(null, manualFinish, lastCelebratedTreeLevel = 1, timerVibrationEnabled = false)
+        )
+        // Natural Pomodoro auto-finish respects timerVibrationEnabled (OFF -> null, ON -> FOCUS_SETTLE / TREE_LEVEL_UP)
+        assertNull(
+            TwinFeedbackEngine.evaluateFocusSettleCue(null, autoFinish, lastCelebratedTreeLevel = 1, timerVibrationEnabled = false)
+        )
+        assertNull(
+            TwinFeedbackEngine.evaluateFocusSettleCue(null, autoLevelUp, lastCelebratedTreeLevel = 1, timerVibrationEnabled = false)
+        )
+        assertEquals(
+            TwinHapticEvent.FOCUS_SETTLE,
+            TwinFeedbackEngine.evaluateFocusSettleCue(null, autoFinish, lastCelebratedTreeLevel = 1, timerVibrationEnabled = true)
+        )
+        assertEquals(
+            TwinHapticEvent.TREE_LEVEL_UP,
+            TwinFeedbackEngine.evaluateFocusSettleCue(null, autoLevelUp, lastCelebratedTreeLevel = 1, timerVibrationEnabled = true)
+        )
+
+        // Break start / natural completion / skip / logout state transitions
+        val nowMs = 1_700_000_000_000L
+        val br = PomodoroBreakState("b_1", 300, nowMs + 300_000L, false, 2, "英语", 45)
+        val breakActiveSilent = AppStateReducer.onBreakStarted(defaultState, br, nextCycleCount = 2, nowEpochMs = nowMs)
+        assertEquals(br, breakActiveSilent.activeBreak)
+        assertEquals(300, breakActiveSilent.breakRemainingSeconds)
+        assertEquals(2, breakActiveSilent.pomodoroCycleCount)
+        assertEquals("英语", breakActiveSilent.lastCompletedPomodoroSubject)
+        assertEquals(45, breakActiveSilent.lastCompletedPomodoroMinutes)
+
+        // Natural break end with switch OFF -> no timer reminder haptic
+        val endedSilent = AppStateReducer.onBreakEnded(breakActiveSilent, completedNaturally = true)
+        assertNull(endedSilent.activeBreak)
+        assertEquals(0, endedSilent.breakRemainingSeconds)
+        assertNull(endedSilent.pendingTimerReminderHaptic)
+        assertEquals(2, endedSilent.pomodoroCycleCount)
+
+        // Natural break end with switch ON -> emits FOCUS_SETTLE reminder haptic
+        val endedTactile = AppStateReducer.onBreakEnded(
+            breakActiveSilent.copy(timerVibrationEnabled = true),
+            completedNaturally = true
+        )
+        assertEquals(TwinHapticEvent.FOCUS_SETTLE, endedTactile.pendingTimerReminderHaptic)
+        assertNull(AppStateReducer.consumePendingTimerReminderHaptic(endedTactile).pendingTimerReminderHaptic)
+
+        // Skipping break does NOT fire completion alarm haptic and keeps pomodoroCycleCount intact
+        val skipped = AppStateReducer.onBreakEnded(
+            breakActiveSilent.copy(timerVibrationEnabled = true),
+            completedNaturally = false
+        )
+        assertNull(skipped.activeBreak)
+        assertNull(skipped.pendingTimerReminderHaptic)
+        assertEquals(2, skipped.pomodoroCycleCount)
+
+        // Logout clears activeBreak and cycle count while preserving timerVibrationEnabled preference
+        val loggedOut = AppStateReducer.onLoggedOut(breakActiveSilent.copy(timerVibrationEnabled = true))
+        assertTrue(loggedOut.timerVibrationEnabled)
+        assertNull(loggedOut.activeBreak)
+        assertEquals(0, loggedOut.breakRemainingSeconds)
+        assertEquals(0, loggedOut.pomodoroCycleCount)
     }
 }

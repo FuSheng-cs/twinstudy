@@ -33,15 +33,15 @@ def test_independent_shared_checkins_and_retry(api, pair, plan):
     a, b = pair()
     path = "/plans/" + plan(a, "shared")["id"] + "/toggle"
     first = api("POST", path, a, {"completed": True})
-    assert (first["points_delta"], first["starlight_points"]) == (10, 10)
+    assert (first["points_delta"], first["starlight_points"]) == (5, 5)
     assert first["task"]["my_completed"] and not first["task"]["partner_completed"]
     assert api("POST", path, a, {"completed": True})["points_delta"] == 0
     assert api("GET", "/plans", b)["shared_tasks"][0]["partner_completed"]
     second = api("POST", path, b)
     assert second["task"]["my_completed"] and second["task"]["partner_completed"]
-    assert second["starlight_points"] == 20
+    assert second["starlight_points"] == 10
     undo = api("POST", path, a, {"completed": False})
-    assert (undo["points_delta"], undo["starlight_points"]) == (-10, 10)
+    assert (undo["points_delta"], undo["starlight_points"]) == (-5, 5)
     assert not undo["task"]["my_completed"] and undo["task"]["partner_completed"]
     assert api("POST", path, a, {"completed": False})["points_delta"] == 0
     overview = api("GET", "/couple/overview", a)
@@ -51,11 +51,14 @@ def test_independent_shared_checkins_and_retry(api, pair, plan):
 
 def test_undo_after_spending_clamps_balance(api, pair, plan):
     a, b = pair()
-    path = "/plans/" + plan(a)["id"] + "/toggle"
-    api("POST", path, a, {"completed": True})
+    first = "/plans/" + plan(a)["id"] + "/toggle"
+    second = "/plans/" + plan(a)["id"] + "/toggle"
+    api("POST", first, a, {"completed": True})
+    api("POST", second, a, {"completed": True})
     reward = api("POST", "/rewards", b, {"title": "约会", "cost_points": 10}, 201)["reward"]
     api("POST", f"/rewards/{reward['id']}/redeem", a)
-    assert api("POST", path, a, {"completed": False})["starlight_points"] == 0
+    assert api("POST", first, a, {"completed": False})["starlight_points"] == 0
+    assert api("POST", second, a, {"completed": False})["starlight_points"] == 0
     with db.connect() as conn:
         assert tuple(conn.execute("SELECT starlight_points,total_starlight_earned FROM couples").fetchone()) == (0, 0)
         assert conn.execute("SELECT COUNT(*) FROM plan_checkins").fetchone()[0] == 0
@@ -67,8 +70,41 @@ def test_concurrent_checkin_retries_award_once(api, pair, plan, race):
     def complete():
         return api("POST", path, a, {"completed": True})
     results = race(complete, complete)
-    assert sorted(result["points_delta"] for result in results) == [0, 10]
-    assert all(result["starlight_points"] == 10 for result in results)
+    assert sorted(result["points_delta"] for result in results) == [0, 5]
+    assert all(result["starlight_points"] == 5 for result in results)
+
+
+def test_plan_checkin_daily_reward_cap_and_next_day_reset(api, pair, plan, clock):
+    a, b = pair()
+    tasks = [plan(a, title=f"任务{i}") for i in range(5)]
+    for i in range(3):
+        res = api("POST", f"/plans/{tasks[i]['id']}/toggle", a, {"completed": True})
+        assert res["points_delta"] == 5
+    # 4th check-in on same day succeeds visually but awards 0 points.
+    fourth = api("POST", f"/plans/{tasks[3]['id']}/toggle", a, {"completed": True})
+    assert fourth["task"]["my_completed"] is True
+    assert (fourth["points_delta"], fourth["starlight_points"]) == (0, 15)
+
+    # Unchecking the non-rewarded 4th plan does not deduct points.
+    undo_fourth = api("POST", f"/plans/{tasks[3]['id']}/toggle", a, {"completed": False})
+    assert (undo_fourth["points_delta"], undo_fourth["starlight_points"]) == (0, 15)
+
+    # Unchecking a rewarded plan frees one daily reward slot for another plan.
+    undo_first = api("POST", f"/plans/{tasks[0]['id']}/toggle", a, {"completed": False})
+    assert (undo_first["points_delta"], undo_first["starlight_points"]) == (-5, 10)
+    fifth = api("POST", f"/plans/{tasks[4]['id']}/toggle", a, {"completed": True})
+    assert (fifth["points_delta"], fifth["starlight_points"]) == (5, 15)
+
+    # Partner has an independent daily quota of 3 rewarded check-ins.
+    partner_task = plan(b, title="伴侣计划")
+    partner_res = api("POST", f"/plans/{partner_task['id']}/toggle", b, {"completed": True})
+    assert (partner_res["points_delta"], partner_res["starlight_points"]) == (5, 20)
+
+    # Next local day resets user A's daily cap.
+    clock.advance(24 * 3600)
+    next_day_task = plan(a, title="次日计划", due_date=clock.day)
+    next_day_res = api("POST", f"/plans/{next_day_task['id']}/toggle", a, {"completed": True})
+    assert (next_day_res["points_delta"], next_day_res["starlight_points"]) == (5, 25)
 
 
 @pytest.mark.parametrize("bad", ["2026-02-29", "20261204", "2026-13-01", "2026-1-01", "", "2026-W01-1"])

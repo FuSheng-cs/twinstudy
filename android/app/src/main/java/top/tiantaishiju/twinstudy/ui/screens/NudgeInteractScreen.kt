@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -66,11 +67,18 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.tiantaishiju.twinstudy.data.AppUiState
+import top.tiantaishiju.twinstudy.data.CoupleOverview
+import top.tiantaishiju.twinstudy.data.CoupleSummary
 import top.tiantaishiju.twinstudy.data.DailyCard
 import top.tiantaishiju.twinstudy.data.NudgeItem
+import top.tiantaishiju.twinstudy.data.NudgesResponse
+import top.tiantaishiju.twinstudy.data.PartnerSlotSummary
 import top.tiantaishiju.twinstudy.data.RewardCoupon
+import top.tiantaishiju.twinstudy.data.RewardsResponse
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.data.TwinConstants
+import top.tiantaishiju.twinstudy.data.TwinHapticEvent
+import top.tiantaishiju.twinstudy.data.UserProfile
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
 import top.tiantaishiju.twinstudy.ui.components.TwinEmptyState
 import top.tiantaishiju.twinstudy.ui.components.TwinErrorBanner
@@ -78,14 +86,18 @@ import top.tiantaishiju.twinstudy.ui.components.TwinPrimaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinSecondaryButton
 import top.tiantaishiju.twinstudy.ui.components.TwinTopBar
 import top.tiantaishiju.twinstudy.ui.components.formatFriendlyEpoch
+import top.tiantaishiju.twinstudy.ui.haptics.NoOpTwinHapticPerformer
+import top.tiantaishiju.twinstudy.ui.haptics.TwinHapticPerformer
+import top.tiantaishiju.twinstudy.ui.haptics.rememberTwinHaptics
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 import top.tiantaishiju.twinstudy.ui.theme.TwinMotion
+import top.tiantaishiju.twinstudy.ui.theme.TwinStudyTheme
 
 private data class RewardEditorState(
     val editingRewardId: String? = null,
     val initialTitle: String = "",
     val initialDescription: String = "",
-    val initialCost: Int = 80
+    val initialCost: Int = 240
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -97,9 +109,7 @@ fun NudgeInteractScreen(
 ) {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    var customMessage by remember { mutableStateOf("") }
-    var editorState by remember { mutableStateOf<RewardEditorState?>(null) }
-    var deletingReward by remember { mutableStateOf<RewardCoupon?>(null) }
+    val haptics = rememberTwinHaptics()
 
     LaunchedEffect(uiState.isAuthenticated, lifecycleOwner) {
         if (!uiState.isAuthenticated) return@LaunchedEffect
@@ -111,6 +121,60 @@ fun NudgeInteractScreen(
             }
         }
     }
+
+    NudgeInteractContent(
+        uiState = uiState,
+        haptics = haptics,
+        onOpenPairing = onOpenPairing,
+        onRefresh = { scope.launch { repository.refreshNudgesAndRewards() } },
+        onSendNudge = { kind, message, presetKey, onSuccess ->
+            scope.launch {
+                val res = repository.sendNudge(kind = kind, message = message, presetKey = presetKey)
+                if (res.isSuccess) onSuccess()
+            }
+        },
+        onAckNudge = { nudgeId, reply ->
+            scope.launch { repository.ackNudge(nudgeId, reply) }
+        },
+        onRedeemReward = { reward ->
+            scope.launch { repository.redeemReward(reward) }
+        },
+        onFulfillReward = { reward ->
+            scope.launch { repository.fulfillReward(reward) }
+        },
+        onDeleteReward = { reward ->
+            scope.launch { repository.deleteReward(reward) }
+        },
+        onSubmitReward = { editingId, title, desc, cost, onSuccess ->
+            scope.launch {
+                val res = if (editingId != null) {
+                    repository.updateReward(editingId, title, desc, cost)
+                } else {
+                    repository.createReward(title, desc, cost)
+                }
+                if (res.isSuccess) onSuccess()
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun NudgeInteractContent(
+    uiState: AppUiState,
+    haptics: TwinHapticPerformer = NoOpTwinHapticPerformer,
+    onOpenPairing: () -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onSendNudge: (kind: String, message: String, presetKey: String?, onSuccess: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onAckNudge: (nudgeId: String, reply: String) -> Unit = { _, _ -> },
+    onRedeemReward: (RewardCoupon) -> Unit = {},
+    onFulfillReward: (RewardCoupon) -> Unit = {},
+    onDeleteReward: (RewardCoupon) -> Unit = {},
+    onSubmitReward: (editingId: String?, title: String, desc: String, cost: Int, onSuccess: () -> Unit) -> Unit = { _, _, _, _, _ -> }
+) {
+    var customMessage by remember { mutableStateOf("") }
+    var editorState by remember { mutableStateOf<RewardEditorState?>(null) }
+    var deletingReward by remember { mutableStateOf<RewardCoupon?>(null) }
 
     val isPaired = uiState.overview?.couple != null
     val myUserId = uiState.overview?.me?.profile?.id.orEmpty()
@@ -131,7 +195,12 @@ fun NudgeInteractScreen(
                 "轻拍提醒、共学日报与现实奖励券"
             },
             trailing = {
-                IconButton(onClick = { scope.launch { repository.refreshNudgesAndRewards() } }) {
+                IconButton(
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        onRefresh()
+                    }
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "刷新互动",
@@ -152,7 +221,10 @@ fun NudgeInteractScreen(
                 item(key = "interact_error") {
                     TwinErrorBanner(
                         message = uiState.interactError,
-                        onRetry = { scope.launch { repository.refreshNudgesAndRewards() } }
+                        onRetry = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            onRefresh()
+                        }
                     )
                 }
             }
@@ -164,7 +236,10 @@ fun NudgeInteractScreen(
                         title = "配对后解锁双人互动",
                         description = "回到「共学」首页生成或输入 6 位邀请码，即可互发轻拍、共养星光树和兑换约定奖励券。",
                         actionLabel = "去配对",
-                        onAction = onOpenPairing
+                        onAction = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            onOpenPairing()
+                        }
                     )
                 }
             } else {
@@ -224,13 +299,8 @@ fun NudgeInteractScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable(enabled = cooldownLeft == 0 && !uiState.isInteractBusy) {
-                                            scope.launch {
-                                                repository.sendNudge(
-                                                    kind = "nudge",
-                                                    message = text,
-                                                    presetKey = presetKey
-                                                )
-                                            }
+                                            haptics.perform(TwinHapticEvent.TASK_CHECK)
+                                            onSendNudge("nudge", text, presetKey) {}
                                         }
                                 ) {
                                     Text(
@@ -272,10 +342,10 @@ fun NudgeInteractScreen(
                                     .size(54.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable(enabled = canSendCustom) {
+                                        haptics.perform(TwinHapticEvent.TASK_CHECK)
                                         val msg = customMessage.trim()
-                                        scope.launch {
-                                            val res = repository.sendNudge(kind = "cheer", message = msg)
-                                            if (res.isSuccess) customMessage = ""
+                                        onSendNudge("cheer", msg, null) {
+                                            customMessage = ""
                                         }
                                     }
                             ) {
@@ -318,7 +388,10 @@ fun NudgeInteractScreen(
                             color = TwinColors.AmberContainer,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { editorState = RewardEditorState() }
+                                .clickable {
+                                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                    editorState = RewardEditorState()
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -350,9 +423,12 @@ fun NudgeInteractScreen(
                         TwinEmptyState(
                             emoji = "🎟️",
                             title = "还没有约定奖励券",
-                            description = "定一个比如「周末奶茶一杯 · 80✨」的小约定，让共学更有期待感！",
+                            description = "定一个比如「周末奶茶一杯 · 240✨」的小约定，让共学更有期待感！",
                             actionLabel = "+ 创建第一个约定",
-                            onAction = { editorState = RewardEditorState() }
+                            onAction = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                editorState = RewardEditorState()
+                            }
                         )
                     }
                 } else {
@@ -361,9 +437,17 @@ fun NudgeInteractScreen(
                             reward = reward,
                             currentPoints = rewardsResp?.starlightPoints ?: 0,
                             isBusy = uiState.isInteractBusy,
-                            onRedeem = { scope.launch { repository.redeemReward(reward) } },
-                            onFulfill = { scope.launch { repository.fulfillReward(reward) } },
+                            haptics = haptics,
+                            onRedeem = {
+                                haptics.perform(TwinHapticEvent.FOCUS_SETTLE)
+                                onRedeemReward(reward)
+                            },
+                            onFulfill = {
+                                haptics.perform(TwinHapticEvent.FOCUS_SETTLE)
+                                onFulfillReward(reward)
+                            },
                             onEdit = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
                                 editorState = RewardEditorState(
                                     editingRewardId = reward.id,
                                     initialTitle = reward.title,
@@ -372,6 +456,7 @@ fun NudgeInteractScreen(
                                 )
                             },
                             onDuplicate = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
                                 editorState = RewardEditorState(
                                     editingRewardId = null,
                                     initialTitle = reward.title,
@@ -379,7 +464,10 @@ fun NudgeInteractScreen(
                                     initialCost = reward.costPoints
                                 )
                             },
-                            onDelete = { deletingReward = reward },
+                            onDelete = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                deletingReward = reward
+                            },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = TwinMotion.standard(),
                                 placementSpec = TwinMotion.standard(),
@@ -412,7 +500,8 @@ fun NudgeInteractScreen(
                             nudge = nudge,
                             isMine = nudge.senderId == myUserId,
                             onAck = { reply ->
-                                scope.launch { repository.ackNudge(nudge.id, reply) }
+                                haptics.perform(TwinHapticEvent.TASK_CHECK)
+                                onAckNudge(nudge.id, reply)
                             }
                         )
                     }
@@ -436,15 +525,11 @@ fun NudgeInteractScreen(
                 initialDescription = currentEditor.initialDescription,
                 initialCost = currentEditor.initialCost,
                 isBusy = uiState.isInteractBusy,
+                haptics = haptics,
                 onDismiss = { editorState = null },
                 onSubmit = { title, desc, cost ->
-                    scope.launch {
-                        val res = if (currentEditor.editingRewardId != null) {
-                            repository.updateReward(currentEditor.editingRewardId, title, desc, cost)
-                        } else {
-                            repository.createReward(title, desc, cost)
-                        }
-                        if (res.isSuccess) editorState = null
+                    onSubmitReward(currentEditor.editingRewardId, title, desc, cost) {
+                        editorState = null
                     }
                 }
             )
@@ -470,16 +555,20 @@ fun NudgeInteractScreen(
                 TextButton(
                     enabled = !uiState.isInteractBusy,
                     onClick = {
+                        haptics.perform(TwinHapticEvent.WARNING_REJECT)
                         val target = toDelete
                         deletingReward = null
-                        scope.launch { repository.deleteReward(target) }
+                        onDeleteReward(target)
                     }
                 ) {
                     Text("确认删除", color = TwinColors.ErrorRed)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingReward = null }) {
+                TextButton(onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    deletingReward = null
+                }) {
                     Text("保留", color = TwinColors.SagePrimary)
                 }
             }
@@ -569,6 +658,7 @@ private fun RewardCouponCard(
     reward: RewardCoupon,
     currentPoints: Int,
     isBusy: Boolean,
+    haptics: TwinHapticPerformer,
     onRedeem: () -> Unit,
     onFulfill: () -> Unit,
     onEdit: () -> Unit,
@@ -708,7 +798,10 @@ private fun RewardCouponCard(
                     Spacer(modifier = Modifier.width(2.dp))
                     Box {
                         IconButton(
-                            onClick = { menuOpen = true },
+                            onClick = {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                menuOpen = true
+                            },
                             enabled = !isBusy,
                             modifier = Modifier.size(32.dp)
                         ) {
@@ -885,6 +978,7 @@ private fun RewardEditorSheetContent(
     initialDescription: String,
     initialCost: Int,
     isBusy: Boolean,
+    haptics: TwinHapticPerformer,
     onDismiss: () -> Unit,
     onSubmit: (title: String, description: String, costPoints: Int) -> Unit
 ) {
@@ -894,9 +988,9 @@ private fun RewardEditorSheetContent(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val quickSuggestions = listOf(
-        Triple("周末奶茶一杯", "任意口味加双倍小料", 80),
-        Triple("免洗碗一次", "今天轮到对方承包洗碗", 120),
-        Triple("指定电影陪看", "周末挑一部一起看", 150)
+        Triple("小甜品 / 零食一份", "认真学习后的小确幸奖励", 120),
+        Triple("周末奶茶一杯", "任意口味加双倍小料", 240),
+        Triple("指定电影 / 大餐一次", "周末挑一部一起看或吃顿好的", 500)
     )
 
     Column(
@@ -926,6 +1020,7 @@ private fun RewardEditorSheetContent(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
                                 title = t
                                 description = d
                                 costText = c.toString()
@@ -981,7 +1076,14 @@ private fun RewardEditorSheetContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TwinSecondaryButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+            TwinSecondaryButton(
+                text = "取消",
+                onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f)
+            )
             TwinPrimaryButton(
                 text = if (isEditing) "保存修改" else "上架奖励券",
                 loading = isBusy,
@@ -989,9 +1091,16 @@ private fun RewardEditorSheetContent(
                     val trimmed = title.trim()
                     val cost = costText.toIntOrNull()
                     when {
-                        trimmed.isEmpty() -> errorMsg = "请填写约定名称"
-                        cost == null || cost !in 10..5000 -> errorMsg = "所需星光需在 10 到 5000 之间"
+                        trimmed.isEmpty() -> {
+                            haptics.perform(TwinHapticEvent.WARNING_REJECT)
+                            errorMsg = "请填写约定名称"
+                        }
+                        cost == null || cost !in 10..5000 -> {
+                            haptics.perform(TwinHapticEvent.WARNING_REJECT)
+                            errorMsg = "所需星光需在 10 到 5000 之间"
+                        }
                         else -> {
+                            haptics.perform(TwinHapticEvent.TASK_CHECK)
                             errorMsg = null
                             onSubmit(trimmed, description.trim(), cost)
                         }
@@ -1001,5 +1110,75 @@ private fun RewardEditorSheetContent(
             )
         }
         Spacer(modifier = Modifier.height(18.dp))
+    }
+}
+
+private fun sampleInteractUiState(): AppUiState {
+    val me = PartnerSlotSummary(
+        profile = UserProfile("u1", "alice", "小绿", "🦊", "上岸", 120, "c1"),
+        todayFocusMinutes = 45,
+        todayTasksDone = 2,
+        todayTasksTotal = 3,
+        streakDays = 7,
+        activeFocus = null,
+        liveStatusText = "休息中"
+    )
+    val partner = PartnerSlotSummary(
+        profile = UserProfile("u2", "bob", "小橘", "🐰", "坚持", 120, "c1"),
+        todayFocusMinutes = 50,
+        todayTasksDone = 1,
+        todayTasksTotal = 2,
+        streakDays = 5,
+        activeFocus = null,
+        liveStatusText = "休息中"
+    )
+    val couple = CoupleSummary(
+        id = "c1",
+        starlightPoints = 620,
+        treeLevel = 3,
+        treeStageName = "向阳枝桠",
+        nextLevelPoints = 5000,
+        pairedDays = 14,
+        todayCombinedMinutes = 95,
+        coStudyBonusUnlocked = true
+    )
+    val card = DailyCard(
+        date = "2026-12-05",
+        headline = "今天也一起稳步向前",
+        myMinutes = 45,
+        partnerMinutes = 50,
+        combinedMinutes = 95,
+        myTasksDone = 2,
+        partnerTasksDone = 1,
+        highlightText = "两人今日共同解锁同频共学加成 ✨"
+    )
+    val rewards = listOf(
+        RewardCoupon("r1", "c1", "u1", "小绿", "周末奶茶一杯", "任意口味加双倍小料", 240, "available", null, null, null, null, 0.0),
+        RewardCoupon("r2", "c1", "u2", "小橘", "指定电影 / 大餐一次", "周末挑一部一起看或吃顿好的", 500, "redeemed", "u1", "小绿", 0.0, null, 0.0)
+    )
+    val nudges = listOf(
+        NudgeItem("n1", "c1", "u2", "小橘", "🐰", "u1", "nudge", "cheer_up", "看到你在认真学，超棒 💛", 0.0, null, null)
+    )
+    return AppUiState(
+        isAuthenticated = true,
+        overview = CoupleOverview("2026-12-05", me, partner, couple, emptyList(), card),
+        rewards = RewardsResponse(620, 3, "向阳枝桠", 5000, rewards),
+        nudges = NudgesResponse(nudges, 1)
+    )
+}
+
+@Preview(name = "360dp_1x", widthDp = 360, fontScale = 1.0f, showBackground = true)
+@Composable
+private fun NudgeInteractPreview1x() {
+    TwinStudyTheme {
+        NudgeInteractContent(uiState = sampleInteractUiState())
+    }
+}
+
+@Preview(name = "360dp_1_3x", widthDp = 360, fontScale = 1.3f, showBackground = true)
+@Composable
+private fun NudgeInteractPreview1_3x() {
+    TwinStudyTheme {
+        NudgeInteractContent(uiState = sampleInteractUiState())
     }
 }

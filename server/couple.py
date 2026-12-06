@@ -20,7 +20,7 @@ def create_pair(conn, first, second, now):
     return cid
 
 
-def summary(conn, cid, day, combined):
+def summary(conn, cid, day, combined, me_id=None, partner_id=None):
     row = conn.execute("SELECT created_at,total_starlight_earned FROM couples WHERE id=? AND status='active'", (cid,)).fetchone()
     if row is None:
         return None
@@ -31,7 +31,8 @@ def summary(conn, cid, day, combined):
     return {"id": cid, **db.growth(conn, cid), "shared_plan_count": shared, "pending_reward_count": pending,
             "total_starlight_earned": row["total_starlight_earned"],
             "paired_days": max(0, (day - db.local_date(row["created_at"])).days + 1),
-            "today_combined_minutes": combined, "co_study_bonus_unlocked": bool(unlocked)}
+            "today_combined_minutes": combined, "co_study_bonus_unlocked": bool(unlocked),
+            **db.tree_details(conn, cid, me_id, partner_id)}
 
 
 def couple_today(conn, me):
@@ -40,7 +41,7 @@ def couple_today(conn, me):
     if other is None:
         return None
     combined = focus.total(conn, me["id"], day) + focus.total(conn, other["id"], day)
-    return summary(conn, me["couple_id"], day, combined)
+    return summary(conn, me["couple_id"], day, combined, me["id"], other["id"])
 
 
 @router.get("/me")
@@ -133,6 +134,6 @@ def overview(conn: Conn, me: Me, date: str | None = None):
                 "partner_minutes": theirs["today_focus_minutes"], "combined_minutes": combined,
                 "my_tasks_done": mine["today_tasks_done"], "partner_tasks_done": theirs["today_tasks_done"],
                 "highlight_text": f"今天一起专注了 {combined} 分钟"}
-        result.update(partner=theirs, couple=summary(conn, me["couple_id"], day, combined),
+        result.update(partner=theirs, couple=summary(conn, me["couple_id"], day, combined, me["id"], other["id"]),
                       unread_nudges=nudges.inbox(conn, me, True), daily_card=card)
     return result

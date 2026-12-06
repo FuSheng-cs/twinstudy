@@ -23,6 +23,7 @@ data class AppUiState(
     val isAuthBusy: Boolean = false,
     val serverUrl: String = TwinConstants.DEFAULT_SERVER_URL,
     val notificationsEnabled: Boolean = true,
+    val timerVibrationEnabled: Boolean = false,
     val floatingIslandEnabled: Boolean = false,
     val cutoutPreset: CutoutPreset = CutoutPreset.AUTO,
     val vivoSuperxEnabled: Boolean = true,
@@ -45,6 +46,12 @@ data class AppUiState(
     val timerAnchorRealtimeMs: Long = 0L,
     val timerAnchorBaseSeconds: Int = 0,
     val liveElapsedSeconds: Int = 0,
+    val activeBreak: PomodoroBreakState? = null,
+    val breakRemainingSeconds: Int = 0,
+    val pomodoroCycleCount: Int = 0,
+    val lastCompletedPomodoroSubject: String? = null,
+    val lastCompletedPomodoroMinutes: Int? = null,
+    val pendingTimerReminderHaptic: TwinHapticEvent? = null,
 
     val nudges: NudgesResponse? = null,
     val rewards: RewardsResponse? = null,
@@ -52,6 +59,12 @@ data class AppUiState(
     val interactError: String? = null,
     val nudgeCooldownUntilRealtimeMs: Long = 0L,
     val nudgeCooldownSecondsLeft: Int = 0,
+
+    val lastTreeSnapshot: TreeSyncSnapshot? = null,
+    val treeLevelUpCueVersion: Int = 0,
+    val pendingTreeHaptic: TwinHapticEvent? = null,
+    val lastSettledFeedbackSessionId: String? = null,
+    val lastCelebratedTreeLevel: Int = 0,
 
     val snackbarMessage: String? = null
 )
@@ -63,6 +76,7 @@ object AppStateReducer {
             authNotice = notice,
             serverUrl = state.serverUrl,
             notificationsEnabled = state.notificationsEnabled,
+            timerVibrationEnabled = state.timerVibrationEnabled,
             floatingIslandEnabled = state.floatingIslandEnabled,
             cutoutPreset = state.cutoutPreset,
             vivoSuperxEnabled = state.vivoSuperxEnabled
@@ -75,6 +89,7 @@ object AppStateReducer {
             authNotice = null,
             serverUrl = state.serverUrl,
             notificationsEnabled = state.notificationsEnabled,
+            timerVibrationEnabled = state.timerVibrationEnabled,
             floatingIslandEnabled = state.floatingIslandEnabled,
             cutoutPreset = state.cutoutPreset,
             vivoSuperxEnabled = state.vivoSuperxEnabled
@@ -124,6 +139,129 @@ object AppStateReducer {
             focusError = "结束结算失败，点击下方按钮可重试：$errorDetail"
         )
     }
+
+    fun onOverviewSynced(
+        state: AppUiState,
+        overview: CoupleOverview,
+        plans: PlansResponse?
+    ): AppUiState {
+        val nextFilter = if (overview.couple == null && state.selectedPlanFilter in listOf(PlanFilter.SHARED, PlanFilter.PARTNER)) {
+            PlanFilter.ALL
+        } else {
+            state.selectedPlanFilter
+        }
+        val nextInvite = if (overview.couple != null) null else state.activeInvite
+        val nextPlans = plans ?: state.plans
+
+        val couple = overview.couple
+        if (couple == null) {
+            return state.copy(
+                isLoadingDashboard = false,
+                dashboardError = null,
+                overview = overview,
+                plans = nextPlans,
+                selectedPlanFilter = nextFilter,
+                activeInvite = nextInvite,
+                lastTreeSnapshot = null,
+                pendingTreeHaptic = null,
+                lastCelebratedTreeLevel = 0
+            )
+        }
+
+        val nextSnapshot = couple.toTreeSnapshot()
+        if (state.lastTreeSnapshot == null || state.lastTreeSnapshot.coupleId != couple.id) {
+            return state.copy(
+                isLoadingDashboard = false,
+                dashboardError = null,
+                overview = overview,
+                plans = nextPlans,
+                selectedPlanFilter = nextFilter,
+                activeInvite = nextInvite,
+                lastTreeSnapshot = nextSnapshot,
+                lastCelebratedTreeLevel = couple.treeLevel
+            )
+        }
+
+        val cue = TwinFeedbackEngine.evaluateTreeTransition(state.lastTreeSnapshot, nextSnapshot)
+        val nextPendingHaptic = when (cue.visual) {
+            TreeVisualCue.STAGE_UP_BURST -> {
+                if (couple.treeLevel > state.lastCelebratedTreeLevel) TwinHapticEvent.TREE_LEVEL_UP
+                else state.pendingTreeHaptic
+            }
+            TreeVisualCue.NOURISH_GLOW, TreeVisualCue.NONE -> state.pendingTreeHaptic
+        }
+        val nextCelebratedLevel = if (cue.visual == TreeVisualCue.STAGE_UP_BURST) {
+            maxOf(state.lastCelebratedTreeLevel, couple.treeLevel)
+        } else {
+            state.lastCelebratedTreeLevel
+        }
+        return state.copy(
+            isLoadingDashboard = false,
+            dashboardError = null,
+            overview = overview,
+            plans = nextPlans,
+            selectedPlanFilter = nextFilter,
+            activeInvite = nextInvite,
+            lastTreeSnapshot = nextSnapshot,
+            treeLevelUpCueVersion = if (cue.visual == TreeVisualCue.STAGE_UP_BURST) state.treeLevelUpCueVersion + 1 else state.treeLevelUpCueVersion,
+            pendingTreeHaptic = nextPendingHaptic,
+            lastCelebratedTreeLevel = nextCelebratedLevel
+        )
+    }
+
+    fun consumePendingTreeHaptic(state: AppUiState): AppUiState {
+        return state.copy(pendingTreeHaptic = null)
+    }
+
+    fun consumePendingTimerReminderHaptic(state: AppUiState): AppUiState {
+        return state.copy(pendingTimerReminderHaptic = null)
+    }
+
+    fun onBreakStarted(
+        state: AppUiState,
+        breakState: PomodoroBreakState,
+        nextCycleCount: Int,
+        nowEpochMs: Long
+    ): AppUiState {
+        return state.copy(
+            activeBreak = breakState,
+            breakRemainingSeconds = breakState.remainingSeconds(nowEpochMs),
+            pomodoroCycleCount = nextCycleCount,
+            lastCompletedPomodoroSubject = breakState.lastSubject,
+            lastCompletedPomodoroMinutes = breakState.lastPlannedMinutes
+        )
+    }
+
+    fun onBreakEnded(
+        state: AppUiState,
+        completedNaturally: Boolean
+    ): AppUiState {
+        val hadBreak = state.activeBreak != null
+        return state.copy(
+            activeBreak = null,
+            breakRemainingSeconds = 0,
+            pendingTimerReminderHaptic = if (hadBreak && completedNaturally && state.timerVibrationEnabled) {
+                TwinHapticEvent.FOCUS_SETTLE
+            } else {
+                state.pendingTimerReminderHaptic
+            }
+        )
+    }
+
+    fun onFocusSettledCueConsumed(
+        state: AppUiState,
+        sessionId: String,
+        leveledUpTo: Int? = null
+    ): AppUiState {
+        return state.copy(
+            lastSettledFeedbackSessionId = sessionId,
+            lastCelebratedTreeLevel = if (leveledUpTo != null) {
+                maxOf(state.lastCelebratedTreeLevel, leveledUpTo)
+            } else {
+                state.lastCelebratedTreeLevel
+            }
+        )
+    }
 }
 
 class StudyRepository(context: Context) {
@@ -132,14 +270,26 @@ class StudyRepository(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _uiState = MutableStateFlow(
-        AppUiState(
-            isAuthenticated = sessionStore.isLoggedIn(),
-            serverUrl = sessionStore.getServerUrl(),
-            notificationsEnabled = sessionStore.isNotificationsEnabled(),
-            floatingIslandEnabled = sessionStore.isFloatingIslandEnabled(),
-            cutoutPreset = CutoutPreset.fromKey(sessionStore.getCutoutPresetKey()),
-            vivoSuperxEnabled = sessionStore.isVivoSuperxEnabled()
-        )
+        run {
+            val today = todayShanghaiDate()
+            val nowEpochMs = System.currentTimeMillis()
+            val loggedIn = sessionStore.isLoggedIn()
+            val restoredBreak = if (loggedIn) sessionStore.getActiveBreak(nowEpochMs) else null
+            AppUiState(
+                isAuthenticated = loggedIn,
+                serverUrl = sessionStore.getServerUrl(),
+                notificationsEnabled = sessionStore.isNotificationsEnabled(),
+                timerVibrationEnabled = sessionStore.isTimerVibrationEnabled(),
+                floatingIslandEnabled = sessionStore.isFloatingIslandEnabled(),
+                cutoutPreset = CutoutPreset.fromKey(sessionStore.getCutoutPresetKey()),
+                vivoSuperxEnabled = sessionStore.isVivoSuperxEnabled(),
+                activeBreak = restoredBreak,
+                breakRemainingSeconds = restoredBreak?.remainingSeconds(nowEpochMs) ?: 0,
+                pomodoroCycleCount = if (loggedIn) sessionStore.getPomodoroCycleCount(today) else 0,
+                lastCompletedPomodoroSubject = restoredBreak?.lastSubject,
+                lastCompletedPomodoroMinutes = restoredBreak?.lastPlannedMinutes
+            )
+        }
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
@@ -155,15 +305,21 @@ class StudyRepository(context: Context) {
     private var lastSyncedServiceElapsed: Int = -1
     private var lastSyncedServiceRealtimeMs: Long = 0L
     private var lastSyncedPartnerSignature: String? = null
+    private var lastSyncedBreakId: String? = null
 
     init {
         startLocalTickerLoop()
         if (_uiState.value.isAuthenticated) {
             NudgeSyncWorker.schedule(appContext)
+            _uiState.value.activeBreak?.let { syncServiceWithBreak(it) }
             scope.launch {
                 refreshAll()
             }
         }
+    }
+
+    private fun todayShanghaiDate(): String {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
     }
 
     private fun startLocalTickerLoop() {
@@ -195,13 +351,25 @@ class StudyRepository(context: Context) {
                     0
                 }
 
-                if (cooldownLeft != current.nudgeCooldownSecondsLeft || updatedElapsed != current.liveElapsedSeconds) {
+                val currentBreak = current.activeBreak
+                val nowEpochMs = System.currentTimeMillis()
+                val updatedBreakRem = currentBreak?.remainingSeconds(nowEpochMs) ?: 0
+
+                if (cooldownLeft != current.nudgeCooldownSecondsLeft ||
+                    updatedElapsed != current.liveElapsedSeconds ||
+                    updatedBreakRem != current.breakRemainingSeconds
+                ) {
                     _uiState.update {
                         it.copy(
                             nudgeCooldownSecondsLeft = cooldownLeft,
-                            liveElapsedSeconds = updatedElapsed
+                            liveElapsedSeconds = updatedElapsed,
+                            breakRemainingSeconds = updatedBreakRem
                         )
                     }
+                }
+
+                if (currentBreak != null && updatedBreakRem <= 0) {
+                    completeActiveBreak(breakId = currentBreak.id, fromService = false)
                 }
 
                 // Trigger Pomodoro 00:00 auto-finish once when countdown completes
@@ -211,7 +379,7 @@ class StudyRepository(context: Context) {
                 ) {
                     autoFinishingSessionId = active.id
                     launch {
-                        finishFocusSession(note = "")
+                        finishFocusSession(note = "", isNaturalPomodoroComplete = true)
                     }
                 }
             }
@@ -223,6 +391,7 @@ class StudyRepository(context: Context) {
         autoFinishingSessionId = null
         lastSyncedServiceId = null
         lastSyncedServiceStatus = null
+        lastSyncedBreakId = null
         _uiState.update { AppStateReducer.onUnauthorized(it) }
     }
 
@@ -240,6 +409,58 @@ class StudyRepository(context: Context) {
 
     fun dismissFinishSummary() {
         _uiState.update { it.copy(lastFinishResult = null) }
+    }
+
+    fun consumePendingTreeHaptic() {
+        _uiState.update { AppStateReducer.consumePendingTreeHaptic(it) }
+    }
+
+    fun consumePendingTimerReminderHaptic() {
+        _uiState.update { AppStateReducer.consumePendingTimerReminderHaptic(it) }
+    }
+
+    fun setTimerVibrationEnabled(enabled: Boolean) {
+        sessionStore.setTimerVibrationEnabled(enabled)
+        _uiState.update { it.copy(timerVibrationEnabled = enabled) }
+    }
+
+    fun skipActiveBreak(fromService: Boolean = false) {
+        if (_uiState.value.activeBreak == null) return
+        sessionStore.clearActiveBreak()
+        if (!fromService) {
+            stopServiceSync()
+        } else {
+            lastSyncedBreakId = null
+        }
+        _uiState.update {
+            AppStateReducer.onBreakEnded(it, completedNaturally = false)
+                .copy(snackbarMessage = "已跳过休息，随时开启下一轮专注")
+        }
+    }
+
+    private fun completeActiveBreak(breakId: String, fromService: Boolean) {
+        val current = _uiState.value.activeBreak ?: return
+        if (current.id != breakId) return
+        sessionStore.clearActiveBreak()
+        if (!fromService) {
+            FocusTimerService.notifyBreakFinished(appContext, current.isLongBreak)
+            stopServiceSync()
+        } else {
+            lastSyncedBreakId = null
+        }
+        val msg = if (current.isLongBreak) {
+            "15 分钟深度长休结束，精神满满再出发 ✨"
+        } else {
+            "5 分钟休息结束，准备开启下一轮专注吧 ✨"
+        }
+        _uiState.update {
+            AppStateReducer.onBreakEnded(it, completedNaturally = true)
+                .copy(snackbarMessage = msg)
+        }
+    }
+
+    fun onFocusSettledCueConsumed(sessionId: String, leveledUpTo: Int? = null) {
+        _uiState.update { AppStateReducer.onFocusSettledCueConsumed(it, sessionId, leveledUpTo) }
     }
 
     fun setPlanFilter(filter: PlanFilter) {
@@ -297,6 +518,11 @@ class StudyRepository(context: Context) {
         if (active != null && active.isActive) {
             FocusTimerService.refreshIslandConfig(appContext)
             showSnackbar("当前已有进行中的专注，已实时同步至灵动岛")
+            return
+        }
+        if (_uiState.value.activeBreak != null) {
+            FocusTimerService.refreshIslandConfig(appContext)
+            showSnackbar("当前正在课间休息，已实时同步至灵动岛")
             return
         }
         FocusTimerService.startIslandPreview(appContext)
@@ -364,11 +590,14 @@ class StudyRepository(context: Context) {
     private suspend fun onAuthSuccess(result: AuthResult, server: String) {
         sessionStore.saveToken(result.token, server)
         sessionStore.saveUserCache(result.user)
+        val today = todayShanghaiDate()
+        val cycleCount = sessionStore.getPomodoroCycleCount(today)
         _uiState.update {
             it.copy(
                 isAuthenticated = true,
                 isAuthBusy = false,
-                authNotice = null
+                authNotice = null,
+                pomodoroCycleCount = cycleCount
             )
         }
         if (sessionStore.isNotificationsEnabled()) {
@@ -407,14 +636,7 @@ class StudyRepository(context: Context) {
                 sessionStore.markNudgesSeen(overview.unreadNudges.map { it.id })
             }
             _uiState.update {
-                it.copy(
-                    isLoadingDashboard = false,
-                    dashboardError = null,
-                    overview = overview,
-                    plans = plans,
-                    selectedPlanFilter = if (overview.couple == null && it.selectedPlanFilter in listOf(PlanFilter.SHARED, PlanFilter.PARTNER)) PlanFilter.ALL else it.selectedPlanFilter,
-                    activeInvite = if (overview.couple != null) null else it.activeInvite
-                )
+                AppStateReducer.onOverviewSynced(it, overview, plans)
             }
         } catch (e: ApiException) {
             if (!e.isUnauthorized) {
@@ -436,14 +658,26 @@ class StudyRepository(context: Context) {
             val history = runCatching { api.getFocusHistory(7) }.getOrNull()
             val nowMs = SystemClock.elapsedRealtime()
             _uiState.update { current ->
+                val today = todayShanghaiDate()
                 val base = current.copy(
                     focusState = state,
                     focusHistory = history ?: current.focusHistory,
-                    focusError = null
+                    focusError = null,
+                    pomodoroCycleCount = sessionStore.getPomodoroCycleCount(today)
                 )
                 AppStateReducer.withAnchoredSession(base, state.active, nowMs)
             }
-            syncServiceWithSession(state.active)
+            if (state.active?.isActive == true) {
+                if (_uiState.value.activeBreak != null) {
+                    sessionStore.clearActiveBreak()
+                    _uiState.update { it.copy(activeBreak = null, breakRemainingSeconds = 0) }
+                }
+                syncServiceWithSession(state.active)
+            } else if (_uiState.value.activeBreak != null) {
+                syncServiceWithBreak(_uiState.value.activeBreak!!)
+            } else {
+                syncServiceWithSession(null)
+            }
         } catch (e: ApiException) {
             if (!e.isUnauthorized) {
                 _uiState.update { it.copy(focusError = e.message) }
@@ -469,7 +703,17 @@ class StudyRepository(context: Context) {
                     updated
                 }
             }
-            syncServiceWithSession(state.active)
+            if (state.active?.isActive == true) {
+                if (_uiState.value.activeBreak != null) {
+                    sessionStore.clearActiveBreak()
+                    _uiState.update { it.copy(activeBreak = null, breakRemainingSeconds = 0) }
+                }
+                syncServiceWithSession(state.active)
+            } else if (_uiState.value.activeBreak != null) {
+                syncServiceWithBreak(_uiState.value.activeBreak!!)
+            } else {
+                syncServiceWithSession(null)
+            }
         } catch (e: ApiException) {
             if (!e.isUnauthorized) {
                 _uiState.update { it.copy(focusError = e.message) }
@@ -609,9 +853,13 @@ class StudyRepository(context: Context) {
 
     suspend fun togglePlan(task: PlanTask) {
         try {
-            val (_, _) = api.togglePlan(task.id, !task.myCompleted)
+            val (_, _, pointsDelta) = api.togglePlan(task.id, !task.myCompleted)
             val msg = if (!task.myCompleted) {
-                if (_uiState.value.overview?.couple != null) "打卡完成！星光 +10 ✨" else "打卡完成！"
+                when {
+                    pointsDelta > 0 -> "打卡完成！星光 +$pointsDelta ✨"
+                    _uiState.value.overview?.couple != null -> "打卡完成！（今日计划星光已达上限）"
+                    else -> "打卡完成！"
+                }
             } else {
                 "已取消今日打卡"
             }
@@ -644,6 +892,8 @@ class StudyRepository(context: Context) {
             val session = api.startFocus(subject, mode, plannedMinutes, planId)
             val nowMs = SystemClock.elapsedRealtime()
             autoFinishingSessionId = null
+            sessionStore.clearActiveBreak()
+            lastSyncedBreakId = null
             _uiState.update { current ->
                 val existingState = current.focusState ?: FocusStateResponse(null, null, emptyList(), 0, 0)
                 val updated = current.copy(
@@ -651,6 +901,8 @@ class StudyRepository(context: Context) {
                     focusError = null,
                     pendingOfflineFinishSessionId = null,
                     lastFinishResult = null,
+                    activeBreak = null,
+                    breakRemainingSeconds = 0,
                     focusState = existingState.copy(active = session)
                 )
                 AppStateReducer.withAnchoredSession(updated, session, nowMs)
@@ -717,26 +969,79 @@ class StudyRepository(context: Context) {
         }
     }
 
-    suspend fun finishFocusSession(note: String = ""): Result<FinishFocusResult> {
+    suspend fun finishFocusSession(
+        note: String = "",
+        isNaturalPomodoroComplete: Boolean = false
+    ): Result<FinishFocusResult> {
         val targetId = _uiState.value.focusState?.active?.id
             ?: _uiState.value.pendingOfflineFinishSessionId
             ?: return Result.failure(IllegalStateException("当前没有进行中的专注"))
         _uiState.update { it.copy(isFocusBusy = true, focusError = null) }
         return try {
-            val result = api.finishFocus(targetId, note)
-            stopServiceSync()
+            val rawResult = api.finishFocus(targetId, note)
+            val result = rawResult.copy(isAutoCompleted = isNaturalPomodoroComplete)
             autoFinishingSessionId = null
-            _uiState.update {
-                it.copy(
-                    isFocusBusy = false,
-                    focusError = null,
-                    pendingOfflineFinishSessionId = null,
-                    lastFinishResult = result
+
+            val shouldStartBreak = isNaturalPomodoroComplete && result.session.isPomodoro
+            if (shouldStartBreak) {
+                val today = todayShanghaiDate()
+                val advance = PomodoroBreakCycle.advanceOnNaturalCompletion(
+                    storedCount = sessionStore.getPomodoroCycleCount(today),
+                    storedDate = sessionStore.getPomodoroCycleDate(),
+                    todayDate = today
                 )
+                val nowEpochMs = System.currentTimeMillis()
+                val breakState = PomodoroBreakState(
+                    id = "break_${result.session.id}_$nowEpochMs",
+                    totalSeconds = advance.durationSeconds,
+                    endEpochMs = nowEpochMs + advance.durationSeconds * 1000L,
+                    isLongBreak = advance.isLongBreak,
+                    completedRoundInCycle = advance.completedRoundInCycle,
+                    lastSubject = result.session.subject,
+                    lastPlannedMinutes = result.session.plannedMinutes.coerceIn(1, 240)
+                )
+                sessionStore.savePomodoroCycle(advance.nextStoredCount, today)
+                sessionStore.saveActiveBreak(breakState)
+                lastSyncedServiceId = null
+                lastSyncedServiceStatus = null
+                _uiState.update { current ->
+                    val suppressLevelUpHaptic = result.leveledUp && !current.timerVibrationEnabled
+                    val nextCelebrated = if (suppressLevelUpHaptic) {
+                        maxOf(current.lastCelebratedTreeLevel, result.treeLevel)
+                    } else {
+                        current.lastCelebratedTreeLevel
+                    }
+                    AppStateReducer.onBreakStarted(
+                        state = current.copy(
+                            isFocusBusy = false,
+                            focusError = null,
+                            pendingOfflineFinishSessionId = null,
+                            lastFinishResult = result,
+                            lastCelebratedTreeLevel = nextCelebrated
+                        ),
+                        breakState = breakState,
+                        nextCycleCount = advance.nextStoredCount,
+                        nowEpochMs = nowEpochMs
+                    )
+                }
+                syncServiceWithBreak(breakState)
+            } else {
+                stopServiceSync()
+                _uiState.update {
+                    it.copy(
+                        isFocusBusy = false,
+                        focusError = null,
+                        pendingOfflineFinishSessionId = null,
+                        lastFinishResult = result
+                    )
+                }
             }
             refreshAll()
             Result.success(result)
         } catch (e: Exception) {
+            if (isNaturalPomodoroComplete) {
+                stopServiceSync()
+            }
             _uiState.update {
                 AppStateReducer.onFinishFailure(it, targetId, e.message ?: "网络异常")
             }
@@ -975,9 +1280,17 @@ class StudyRepository(context: Context) {
                     partnerSubject = partnerSubject
                 )
             }
-        } else if (lastSyncedServiceId != null) {
+        } else if (lastSyncedServiceId != null && _uiState.value.activeBreak == null) {
             stopServiceSync()
         }
+    }
+
+    private fun syncServiceWithBreak(breakState: PomodoroBreakState) {
+        if (lastSyncedBreakId == breakState.id) return
+        lastSyncedServiceId = null
+        lastSyncedServiceStatus = null
+        lastSyncedBreakId = breakState.id
+        FocusTimerService.syncBreak(appContext, breakState)
     }
 
     private fun stopServiceSync() {
@@ -986,6 +1299,7 @@ class StudyRepository(context: Context) {
         lastSyncedServiceElapsed = -1
         lastSyncedServiceRealtimeMs = 0L
         lastSyncedPartnerSignature = null
+        lastSyncedBreakId = null
         FocusTimerService.stop(appContext)
     }
 
@@ -1008,8 +1322,16 @@ class StudyRepository(context: Context) {
         }
         autoFinishingSessionId = sessionId
         scope.launch {
-            finishFocusSession(note = "")
+            finishFocusSession(note = "", isNaturalPomodoroComplete = true)
         }
+    }
+
+    fun onServiceSkipBreak() {
+        skipActiveBreak(fromService = true)
+    }
+
+    fun onServiceBreakComplete(breakId: String) {
+        completeActiveBreak(breakId = breakId, fromService = true)
     }
 
     fun onServiceHeartbeat(sessionId: String) {

@@ -21,7 +21,7 @@ def test_two_user_journey(api, register, login, plan, start, clock):
     assert live["partner"]["active_focus"]["elapsed_seconds"] == 300
     heartbeat = api("POST", pb + "/heartbeat", b, {"action": "pause"})
     assert heartbeat["partner_active"]["subject"] == "线性代数"
-    assert api("POST", pa + "/finish", a, {"note": "掌握了"})["co_study_bonus"] == 15
+    assert api("POST", pa + "/finish", a, {"note": "掌握了"})["co_study_bonus"] == 20
     assert api("POST", pb + "/finish", b)["co_study_bonus"] == 0
     for student in (a, b):
         api("POST", "/plans/" + task["id"] + "/toggle", student, {"completed": True})
@@ -30,14 +30,14 @@ def test_two_user_journey(api, register, login, plan, start, clock):
     assert api("GET", "/nudges?unread_only=true", a)["items"] == [nudge]
     api("POST", "/nudges/" + nudge["id"] + "/ack", a, {"reply": "好"})
     reward = api("POST", "/rewards", a, {"title": "一起散步", "cost_points": 20}, 201)["reward"]
-    assert api("POST", "/rewards/" + reward["id"] + "/redeem", b)["starlight_points"] == 25
+    assert api("POST", "/rewards/" + reward["id"] + "/redeem", b)["starlight_points"] == 20
     api("POST", "/rewards/" + reward["id"] + "/fulfill", a)
     for actor in (a, b):
         overview = api("GET", "/couple/overview", actor)
         assert overview["couple"]["today_combined_minutes"] == overview["daily_card"]["combined_minutes"] == 10
         assert overview["daily_card"]["my_tasks_done"] == overview["daily_card"]["partner_tasks_done"] == 1
         assert overview["unread_nudges"] == []
-        assert overview["couple"]["starlight_points"] == 25
+        assert overview["couple"]["starlight_points"] == 20
         assert api("GET", "/rewards", actor)["rewards"][0]["status"] == "fulfilled"
         assert api("GET", "/focus/history", actor)["days"][-1] == {
             "date": clock.day, "my_minutes": 5, "partner_minutes": 5, "sessions_count": 1}
@@ -50,7 +50,7 @@ def test_two_user_journey(api, register, login, plan, start, clock):
 
 def test_health_headers_and_protected_routes(client, api):
     health = client.get("/healthz")
-    assert health.json() == {"ok": True, "service": "twinstudy", "version": "2.1.0", "db_ok": True}
+    assert health.json() == {"ok": True, "service": "twinstudy", "version": "2.2.0", "db_ok": True}
     assert health.headers["content-type"] == "application/json; charset=utf-8"
     assert health.headers["x-content-type-options"] == "nosniff"
     for path in ("/me", "/couple/overview", "/plans", "/focus/state", "/focus/history", "/nudges", "/rewards"):

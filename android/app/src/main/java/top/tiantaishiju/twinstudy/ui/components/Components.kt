@@ -1,19 +1,25 @@
 package top.tiantaishiju.twinstudy.ui.components
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,9 +81,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -87,7 +98,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import top.tiantaishiju.twinstudy.data.FocusHistoryDay
+import top.tiantaishiju.twinstudy.data.TwinHapticEvent
+import top.tiantaishiju.twinstudy.ui.haptics.rememberTwinHaptics
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 import top.tiantaishiju.twinstudy.ui.theme.TwinMotion
 import top.tiantaishiju.twinstudy.ui.theme.TwinShapes
@@ -96,7 +110,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 /* ------------------------------------------------------------------------------------------
  * 1.0 核心暖色卡片、按钮、顶栏与插画组件（保留按压微缩放动效优化）
@@ -439,20 +456,94 @@ fun PulsingDot(
 @Composable
 fun EnergyTreeCanvas(
     treeLevel: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFocusing: Boolean = false,
+    partnerFocusing: Boolean = false,
+    levelUpTrigger: Int = 0
 ) {
+    val animatorsEnabled = !LocalInspectionMode.current && ValueAnimator.areAnimatorsEnabled()
     val transition = rememberInfiniteTransition(label = "treeSpark")
-    val sparkAlpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "sparkAlpha"
-    )
+    val sparkAlpha = if (animatorsEnabled) {
+        val animated by transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sparkAlpha"
+        )
+        animated
+    } else {
+        0.85f
+    }
+    val swayDegrees = if (animatorsEnabled) {
+        val animated by transition.animateFloat(
+            initialValue = -1.5f,
+            targetValue = 1.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "canopySway"
+        )
+        animated
+    } else {
+        0f
+    }
+    val auraPulse = if (animatorsEnabled && (isFocusing || partnerFocusing)) {
+        val animated by transition.animateFloat(
+            initialValue = 0.16f,
+            targetValue = 0.36f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "focusAuraPulse"
+        )
+        animated
+    } else {
+        0.22f
+    }
 
-    Canvas(modifier = modifier) {
+    val bounceScale = remember { Animatable(1f) }
+    val burstProgress = remember { Animatable(0f) }
+    LaunchedEffect(levelUpTrigger, animatorsEnabled) {
+        if (levelUpTrigger > 0 && animatorsEnabled) {
+            launch {
+                bounceScale.snapTo(1f)
+                bounceScale.animateTo(
+                    targetValue = 1.12f,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                )
+                bounceScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+            launch {
+                burstProgress.snapTo(0f)
+                burstProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 820, easing = LinearEasing)
+                )
+                burstProgress.snapTo(0f)
+            }
+        } else {
+            bounceScale.snapTo(1f)
+            burstProgress.snapTo(0f)
+        }
+    }
+
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            scaleX = bounceScale.value
+            scaleY = bounceScale.value
+        }
+    ) {
         val w = size.width
         val h = size.height
         val cx = w / 2f
@@ -463,6 +554,60 @@ fun EnergyTreeCanvas(
             radius = minOf(w, h) * 0.44f,
             center = Offset(cx, h * 0.52f)
         )
+
+        // Dual-tone focus nourishment aura (Sage for self, Coral for partner)
+        if (isFocusing && partnerFocusing) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        TwinColors.SagePrimary.copy(alpha = auraPulse),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx - w * 0.12f, h * 0.48f),
+                    radius = minOf(w, h) * 0.44f
+                ),
+                radius = minOf(w, h) * 0.44f,
+                center = Offset(cx - w * 0.12f, h * 0.48f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        TwinColors.CoralPartner.copy(alpha = auraPulse),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx + w * 0.12f, h * 0.48f),
+                    radius = minOf(w, h) * 0.44f
+                ),
+                radius = minOf(w, h) * 0.44f,
+                center = Offset(cx + w * 0.12f, h * 0.48f)
+            )
+        } else if (isFocusing) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        TwinColors.SagePrimary.copy(alpha = auraPulse),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, h * 0.50f),
+                    radius = minOf(w, h) * 0.48f
+                ),
+                radius = minOf(w, h) * 0.48f,
+                center = Offset(cx, h * 0.50f)
+            )
+        } else if (partnerFocusing) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        TwinColors.CoralPartner.copy(alpha = auraPulse),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, h * 0.50f),
+                    radius = minOf(w, h) * 0.48f
+                ),
+                radius = minOf(w, h) * 0.48f,
+                center = Offset(cx, h * 0.50f)
+            )
+        }
 
         // Soil mound
         drawArc(
@@ -478,104 +623,142 @@ fun EnergyTreeCanvas(
         val sageDark = TwinColors.SagePrimary
         val sageLight = Color(0xFF569E89)
 
-        when (treeLevel.coerceIn(1, 6)) {
-            1 -> {
-                drawLine(
-                    color = sageDark,
-                    start = Offset(cx, h * 0.82f),
-                    end = Offset(cx, h * 0.55f),
-                    strokeWidth = w * 0.055f,
-                    cap = StrokeCap.Round
-                )
-                drawOval(
-                    color = sageLight,
-                    topLeft = Offset(cx - w * 0.22f, h * 0.46f),
-                    size = Size(w * 0.20f, h * 0.12f)
-                )
-                drawOval(
-                    color = sageDark,
-                    topLeft = Offset(cx + w * 0.02f, h * 0.44f),
-                    size = Size(w * 0.20f, h * 0.12f)
+        // Organic canopy sway around soil pivot
+        rotate(degrees = swayDegrees, pivot = Offset(cx, h * 0.80f)) {
+            when (treeLevel.coerceIn(1, 6)) {
+                1 -> {
+                    drawLine(
+                        color = sageDark,
+                        start = Offset(cx, h * 0.82f),
+                        end = Offset(cx, h * 0.55f),
+                        strokeWidth = w * 0.055f,
+                        cap = StrokeCap.Round
+                    )
+                    drawOval(
+                        color = sageLight,
+                        topLeft = Offset(cx - w * 0.22f, h * 0.46f),
+                        size = Size(w * 0.20f, h * 0.12f)
+                    )
+                    drawOval(
+                        color = sageDark,
+                        topLeft = Offset(cx + w * 0.02f, h * 0.44f),
+                        size = Size(w * 0.20f, h * 0.12f)
+                    )
+                }
+                2 -> {
+                    drawLine(
+                        color = sageDark,
+                        start = Offset(cx, h * 0.82f),
+                        end = Offset(cx, h * 0.40f),
+                        strokeWidth = w * 0.06f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = sageLight, radius = w * 0.14f, center = Offset(cx - w * 0.12f, h * 0.46f))
+                    drawCircle(color = sageDark, radius = w * 0.14f, center = Offset(cx + w * 0.12f, h * 0.44f))
+                    drawCircle(color = sageLight, radius = w * 0.12f, center = Offset(cx, h * 0.33f))
+                    drawCircle(color = Color(0xFF8FD3E8), radius = w * 0.035f, center = Offset(cx + w * 0.15f, h * 0.38f))
+                }
+                3 -> {
+                    drawLine(
+                        color = trunkColor,
+                        start = Offset(cx, h * 0.82f),
+                        end = Offset(cx, h * 0.46f),
+                        strokeWidth = w * 0.08f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = sageDark, radius = w * 0.19f, center = Offset(cx - w * 0.14f, h * 0.42f))
+                    drawCircle(color = sageLight, radius = w * 0.18f, center = Offset(cx + w * 0.14f, h * 0.40f))
+                    drawCircle(color = sageDark, radius = w * 0.20f, center = Offset(cx, h * 0.28f))
+                }
+                4 -> {
+                    drawLine(
+                        color = trunkColor,
+                        start = Offset(cx, h * 0.82f),
+                        end = Offset(cx, h * 0.44f),
+                        strokeWidth = w * 0.09f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = sageDark, radius = w * 0.22f, center = Offset(cx - w * 0.16f, h * 0.42f))
+                    drawCircle(color = sageLight, radius = w * 0.22f, center = Offset(cx + w * 0.16f, h * 0.42f))
+                    drawCircle(color = sageDark, radius = w * 0.24f, center = Offset(cx, h * 0.28f))
+                    drawCircle(color = TwinColors.CoralPartner, radius = w * 0.045f, center = Offset(cx - w * 0.16f, h * 0.34f))
+                    drawCircle(color = TwinColors.CoralPartner, radius = w * 0.045f, center = Offset(cx + w * 0.14f, h * 0.38f))
+                    drawCircle(color = TwinColors.CoralPartner, radius = w * 0.05f, center = Offset(cx + w * 0.02f, h * 0.22f))
+                }
+                5 -> {
+                    drawLine(
+                        color = trunkColor,
+                        start = Offset(cx, h * 0.82f),
+                        end = Offset(cx, h * 0.42f),
+                        strokeWidth = w * 0.10f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = sageDark, radius = w * 0.25f, center = Offset(cx - w * 0.17f, h * 0.42f))
+                    drawCircle(color = sageLight, radius = w * 0.25f, center = Offset(cx + w * 0.17f, h * 0.42f))
+                    drawCircle(color = sageDark, radius = w * 0.27f, center = Offset(cx, h * 0.27f))
+                    drawCircle(color = TwinColors.CoralPartner, radius = w * 0.042f, center = Offset(cx - w * 0.18f, h * 0.36f))
+                    drawCircle(color = TwinColors.CoralPartner, radius = w * 0.042f, center = Offset(cx + w * 0.17f, h * 0.35f))
+                    drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.055f, center = Offset(cx, h * 0.21f))
+                    drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.042f, center = Offset(cx - w * 0.12f, h * 0.45f))
+                    drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.042f, center = Offset(cx + w * 0.13f, h * 0.45f))
+                }
+                else -> {
+                    drawLine(
+                        color = trunkColor,
+                        start = Offset(cx - w * 0.05f, h * 0.82f),
+                        end = Offset(cx - w * 0.02f, h * 0.42f),
+                        strokeWidth = w * 0.07f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color(0xFF9A7559),
+                        start = Offset(cx + w * 0.05f, h * 0.82f),
+                        end = Offset(cx + w * 0.02f, h * 0.44f),
+                        strokeWidth = w * 0.065f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = sageDark, radius = w * 0.26f, center = Offset(cx - w * 0.18f, h * 0.40f))
+                    drawCircle(color = sageLight, radius = w * 0.26f, center = Offset(cx + w * 0.18f, h * 0.40f))
+                    drawCircle(color = sageDark, radius = w * 0.28f, center = Offset(cx, h * 0.26f))
+                    drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.058f, center = Offset(cx - w * 0.10f, h * 0.20f))
+                    drawCircle(color = TwinColors.CoralPartner.copy(alpha = sparkAlpha), radius = w * 0.055f, center = Offset(cx + w * 0.10f, h * 0.20f))
+                    drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.04f, center = Offset(cx, h * 0.36f))
+                }
+            }
+        }
+
+        // Luminous annual ring halos for Lv.7+ infinite growth
+        if (treeLevel >= 7) {
+            val ringCount = (treeLevel - 6).coerceAtMost(4)
+            val baseRadius = minOf(w, h) * 0.39f
+            for (r in 0 until ringCount) {
+                val radius = baseRadius + r * (minOf(w, h) * 0.025f)
+                val ringAlpha = (0.38f - r * 0.07f).coerceAtLeast(0.14f) * sparkAlpha
+                drawCircle(
+                    color = TwinColors.AmberStarlight.copy(alpha = ringAlpha),
+                    radius = radius,
+                    center = Offset(cx, h * 0.45f),
+                    style = Stroke(width = w * 0.016f)
                 )
             }
-            2 -> {
-                drawLine(
-                    color = sageDark,
-                    start = Offset(cx, h * 0.82f),
-                    end = Offset(cx, h * 0.40f),
-                    strokeWidth = w * 0.06f,
-                    cap = StrokeCap.Round
+        }
+
+        // Radiating starlight particles on level-up
+        val bp = burstProgress.value
+        if (bp > 0f) {
+            val pAlpha = (1f - bp).coerceIn(0f, 1f)
+            val count = 8
+            for (i in 0 until count) {
+                val angle = (2.0 * PI * i) / count
+                val dist = minOf(w, h) * (0.16f + 0.32f * bp)
+                val px = cx + (cos(angle) * dist).toFloat()
+                val py = h * 0.44f + (sin(angle) * dist).toFloat()
+                val pColor = if (i % 2 == 0) TwinColors.AmberStarlight else TwinColors.CoralPartner
+                drawCircle(
+                    color = pColor.copy(alpha = pAlpha),
+                    radius = w * (0.038f * (1f - bp * 0.4f)),
+                    center = Offset(px, py)
                 )
-                drawCircle(color = sageLight, radius = w * 0.14f, center = Offset(cx - w * 0.12f, h * 0.46f))
-                drawCircle(color = sageDark, radius = w * 0.14f, center = Offset(cx + w * 0.12f, h * 0.44f))
-                drawCircle(color = sageLight, radius = w * 0.12f, center = Offset(cx, h * 0.33f))
-                drawCircle(color = Color(0xFF8FD3E8), radius = w * 0.035f, center = Offset(cx + w * 0.15f, h * 0.38f))
-            }
-            3 -> {
-                drawLine(
-                    color = trunkColor,
-                    start = Offset(cx, h * 0.82f),
-                    end = Offset(cx, h * 0.46f),
-                    strokeWidth = w * 0.08f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = sageDark, radius = w * 0.19f, center = Offset(cx - w * 0.14f, h * 0.42f))
-                drawCircle(color = sageLight, radius = w * 0.18f, center = Offset(cx + w * 0.14f, h * 0.40f))
-                drawCircle(color = sageDark, radius = w * 0.20f, center = Offset(cx, h * 0.28f))
-            }
-            4 -> {
-                drawLine(
-                    color = trunkColor,
-                    start = Offset(cx, h * 0.82f),
-                    end = Offset(cx, h * 0.44f),
-                    strokeWidth = w * 0.09f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = sageDark, radius = w * 0.22f, center = Offset(cx - w * 0.16f, h * 0.42f))
-                drawCircle(color = sageLight, radius = w * 0.22f, center = Offset(cx + w * 0.16f, h * 0.42f))
-                drawCircle(color = sageDark, radius = w * 0.24f, center = Offset(cx, h * 0.28f))
-                drawCircle(color = TwinColors.CoralPartner, radius = w * 0.045f, center = Offset(cx - w * 0.16f, h * 0.34f))
-                drawCircle(color = TwinColors.CoralPartner, radius = w * 0.045f, center = Offset(cx + w * 0.14f, h * 0.38f))
-                drawCircle(color = TwinColors.CoralPartner, radius = w * 0.05f, center = Offset(cx + w * 0.02f, h * 0.22f))
-            }
-            5 -> {
-                drawLine(
-                    color = trunkColor,
-                    start = Offset(cx, h * 0.82f),
-                    end = Offset(cx, h * 0.42f),
-                    strokeWidth = w * 0.10f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = sageDark, radius = w * 0.25f, center = Offset(cx - w * 0.17f, h * 0.42f))
-                drawCircle(color = sageLight, radius = w * 0.25f, center = Offset(cx + w * 0.17f, h * 0.42f))
-                drawCircle(color = sageDark, radius = w * 0.27f, center = Offset(cx, h * 0.27f))
-                drawCircle(color = TwinColors.CoralPartner, radius = w * 0.042f, center = Offset(cx - w * 0.18f, h * 0.36f))
-                drawCircle(color = TwinColors.CoralPartner, radius = w * 0.042f, center = Offset(cx + w * 0.17f, h * 0.35f))
-                drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.055f, center = Offset(cx, h * 0.21f))
-                drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.042f, center = Offset(cx - w * 0.12f, h * 0.45f))
-                drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.042f, center = Offset(cx + w * 0.13f, h * 0.45f))
-            }
-            else -> {
-                drawLine(
-                    color = trunkColor,
-                    start = Offset(cx - w * 0.05f, h * 0.82f),
-                    end = Offset(cx - w * 0.02f, h * 0.42f),
-                    strokeWidth = w * 0.07f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color(0xFF9A7559),
-                    start = Offset(cx + w * 0.05f, h * 0.82f),
-                    end = Offset(cx + w * 0.02f, h * 0.44f),
-                    strokeWidth = w * 0.065f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = sageDark, radius = w * 0.26f, center = Offset(cx - w * 0.18f, h * 0.40f))
-                drawCircle(color = sageLight, radius = w * 0.26f, center = Offset(cx + w * 0.18f, h * 0.40f))
-                drawCircle(color = sageDark, radius = w * 0.28f, center = Offset(cx, h * 0.26f))
-                drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.058f, center = Offset(cx - w * 0.10f, h * 0.20f))
-                drawCircle(color = TwinColors.CoralPartner.copy(alpha = sparkAlpha), radius = w * 0.055f, center = Offset(cx + w * 0.10f, h * 0.20f))
-                drawCircle(color = TwinColors.AmberStarlight.copy(alpha = sparkAlpha), radius = w * 0.04f, center = Offset(cx, h * 0.36f))
             }
         }
     }
@@ -589,8 +772,40 @@ fun FocusRingCanvas(
     clockText: String,
     subtitleText: String,
     modifier: Modifier = Modifier,
-    diameter: Dp = 224.dp
+    diameter: Dp = 224.dp,
+    pulseTrigger: Int = 0,
+    accentColorOverride: Color? = null,
+    glowColorOverride: Color? = null
 ) {
+    val animatorsEnabled = !LocalInspectionMode.current && ValueAnimator.areAnimatorsEnabled()
+    val fontScale = LocalConfiguration.current.fontScale
+    val clockFontSize = when {
+        clockText.length > 5 && fontScale >= 1.25f -> 26.sp
+        clockText.length > 5 -> 30.sp
+        fontScale >= 1.25f -> 33.sp
+        else -> 38.sp
+    }
+
+    val ringPulseScale = remember { Animatable(1f) }
+    LaunchedEffect(pulseTrigger, animatorsEnabled) {
+        if (pulseTrigger > 0 && animatorsEnabled) {
+            ringPulseScale.snapTo(0.96f)
+            ringPulseScale.animateTo(
+                targetValue = 1.02f,
+                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+            )
+            ringPulseScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        } else {
+            ringPulseScale.snapTo(1f)
+        }
+    }
+
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
@@ -598,6 +813,7 @@ fun FocusRingCanvas(
     )
     val ringColor by animateColorAsState(
         targetValue = when {
+            accentColorOverride != null -> accentColorOverride
             isRunning -> TwinColors.SagePrimary
             isPaused -> TwinColors.AmberStarlight
             else -> TwinColors.SagePrimary.copy(alpha = 0.45f)
@@ -605,18 +821,28 @@ fun FocusRingCanvas(
         label = "ringColor"
     )
     val infinite = rememberInfiniteTransition(label = "breathingGlow")
-    val glowAlpha by infinite.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowAlpha"
-    )
+    val glowAlpha = if (animatorsEnabled) {
+        val animated by infinite.animateFloat(
+            initialValue = 0.08f,
+            targetValue = 0.22f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "glowAlpha"
+        )
+        animated
+    } else {
+        0.15f
+    }
 
     Box(
-        modifier = modifier.size(diameter),
+        modifier = modifier
+            .size(diameter)
+            .graphicsLayer {
+                scaleX = ringPulseScale.value
+                scaleY = ringPulseScale.value
+            },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -626,10 +852,11 @@ fun FocusRingCanvas(
             val topLeft = Offset(inset, inset)
 
             if (isRunning) {
+                val baseGlow = glowColorOverride ?: TwinColors.SageContainer
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            TwinColors.SageContainer.copy(alpha = glowAlpha * 2.5f),
+                            baseGlow.copy(alpha = glowAlpha * 2.5f),
                             Color.Transparent
                         )
                     ),
@@ -667,13 +894,14 @@ fun FocusRingCanvas(
             Text(
                 text = clockText,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 38.sp,
+                    fontSize = clockFontSize,
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                     letterSpacing = 0.5.sp
                 ),
                 color = TwinColors.InkPrimary,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -693,24 +921,66 @@ fun SevenDayComparisonChart(
     days: List<FocusHistoryDay>,
     myName: String,
     partnerName: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedDayIndex: Int? = null,
+    onSelectDay: ((Int?) -> Unit)? = null
 ) {
+    val haptics = rememberTwinHaptics()
     val visibleDays = days.takeLast(7)
     val maxMinutes = max(
         30,
         visibleDays.maxOfOrNull { max(it.myMinutes, it.partnerMinutes) } ?: 30
     )
+    var internalSelected by rememberSaveable { mutableStateOf<Int?>(null) }
+    val activeDayIndex = if (onSelectDay != null) selectedDayIndex else internalSelected
+    val clampedIndex = activeDayIndex?.takeIf { it in visibleDays.indices }
+
+    val animatorsEnabled = !LocalInspectionMode.current && ValueAnimator.areAnimatorsEnabled()
+    val myTotalMinutes = visibleDays.sumOf { it.myMinutes }
+    val partnerTotalMinutes = visibleDays.sumOf { it.partnerMinutes }
+
+    val animatedMyFractions = List(7) { idx ->
+        val day = visibleDays.getOrNull(idx)
+        val target = if (day != null && day.myMinutes > 0) (day.myMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0f, 1f) else 0f
+        val animated by animateFloatAsState(
+            targetValue = target,
+            animationSpec = if (animatorsEnabled) tween(durationMillis = 420 + idx * 35, easing = FastOutSlowInEasing) else tween(0),
+            label = "myBar_$idx"
+        )
+        animated
+    }
+    val animatedPartnerFractions = List(7) { idx ->
+        val day = visibleDays.getOrNull(idx)
+        val target = if (day != null && day.partnerMinutes > 0) (day.partnerMinutes.toFloat() / maxMinutes.toFloat()).coerceIn(0f, 1f) else 0f
+        val animated by animateFloatAsState(
+            targetValue = target,
+            animationSpec = if (animatorsEnabled) tween(durationMillis = 420 + idx * 35, easing = FastOutSlowInEasing) else tween(0),
+            label = "partnerBar_$idx"
+        )
+        animated
+    }
+
+    fun selectDay(idx: Int) {
+        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+        val next = if (clampedIndex == idx) null else idx
+        if (onSelectDay != null) {
+            onSelectDay(next)
+        } else {
+            internalSelected = next
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = if (partnerName == null) "近 7 日专注趋势" else "近 7 日双人专注对比",
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.padding(end = 10.dp)
             )
             if (visibleDays.any { it.myMinutes > 0 || it.partnerMinutes > 0 }) {
                 FlowRow(
@@ -724,6 +994,58 @@ fun SevenDayComparisonChart(
                 }
             }
         }
+
+        if (visibleDays.any { it.myMinutes > 0 || it.partnerMinutes > 0 }) {
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = TwinColors.SageContainer.copy(alpha = 0.7f)
+                ) {
+                    Text(
+                        text = buildString {
+                            append("近 7 天我 ${myTotalMinutes}m")
+                            if (partnerName != null) {
+                                append(" · Ta ${partnerTotalMinutes}m")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = TwinColors.SagePrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                val inspectedDay = clampedIndex?.let { visibleDays.getOrNull(it) }
+                if (inspectedDay != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TwinColors.AmberContainer
+                    ) {
+                        Text(
+                            text = buildString {
+                                val shortDate = if (inspectedDay.date.length >= 10) inspectedDay.date.substring(5) else inspectedDay.date
+                                append("$shortDate：我 ${inspectedDay.myMinutes}m")
+                                if (partnerName != null) {
+                                    append(" · Ta ${inspectedDay.partnerMinutes}m")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = "tnum",
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = TwinColors.AmberStarlight,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
         if (visibleDays.none { it.myMinutes > 0 || it.partnerMinutes > 0 }) {
             Text(
@@ -736,6 +1058,14 @@ fun SevenDayComparisonChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(112.dp)
+                    .pointerInput(visibleDays.size) {
+                        detectTapGestures { offset ->
+                            val count = visibleDays.size.coerceAtLeast(1)
+                            val slotW = size.width.toFloat() / count
+                            val idx = (offset.x / slotW).toInt().coerceIn(0, count - 1)
+                            selectDay(idx)
+                        }
+                    }
             ) {
                 val count = visibleDays.size.coerceAtLeast(1)
                 val slotWidth = size.width / count
@@ -753,8 +1083,20 @@ fun SevenDayComparisonChart(
                 val zeroH = 3.dp.toPx()
                 visibleDays.forEachIndexed { idx, day ->
                     val centerX = slotWidth * idx + slotWidth / 2f
-                    val myH = if (day.myMinutes > 0) max(6.dp.toPx(), (day.myMinutes.toFloat() / maxMinutes.toFloat()) * (chartHeight - 4.dp.toPx())) else 0f
-                    val partnerH = if (day.partnerMinutes > 0) max(6.dp.toPx(), (day.partnerMinutes.toFloat() / maxMinutes.toFloat()) * (chartHeight - 4.dp.toPx())) else 0f
+                    val isSelected = clampedIndex == idx
+                    if (isSelected) {
+                        drawRoundRect(
+                            color = TwinColors.SageContainer.copy(alpha = 0.45f),
+                            topLeft = Offset(slotWidth * idx + 2.dp.toPx(), 0f),
+                            size = Size((slotWidth - 4.dp.toPx()).coerceAtLeast(1f), chartHeight),
+                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                        )
+                    }
+
+                    val myFrac = animatedMyFractions.getOrElse(idx) { 0f }
+                    val partnerFrac = animatedPartnerFractions.getOrElse(idx) { 0f }
+                    val myH = if (day.myMinutes > 0) max(6.dp.toPx(), myFrac * (chartHeight - 4.dp.toPx())) else 0f
+                    val partnerH = if (day.partnerMinutes > 0) max(6.dp.toPx(), partnerFrac * (chartHeight - 4.dp.toPx())) else 0f
 
                     val myX = if (partnerName != null) centerX - barWidth - gap / 2f else centerX - barWidth / 2f
                     drawRoundRect(
@@ -777,24 +1119,38 @@ fun SevenDayComparisonChart(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
-                visibleDays.forEach { day ->
+                visibleDays.forEachIndexed { idx, day ->
                     val shortDate = if (day.date.length >= 10) day.date.substring(5) else day.date
-                    Text(
-                        text = shortDate,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 11.sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = TwinColors.InkSecondary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
-                    )
+                    val selected = clampedIndex == idx
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) TwinColors.SageContainer else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectDay(idx) }
+                    ) {
+                        Text(
+                            text = shortDate,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.sp,
+                                fontFeatureSettings = "tnum",
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            color = if (selected) TwinColors.SagePrimary else TwinColors.InkSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
                 }
             }
             var showDetails by rememberSaveable { mutableStateOf(false) }
             TextButton(
-                onClick = { showDetails = !showDetails },
+                onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    showDetails = !showDetails
+                },
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Text(if (showDetails) "收起每日时长" else "查看每日时长", color = TwinColors.SagePrimary)

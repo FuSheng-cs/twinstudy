@@ -24,7 +24,7 @@ def test_pomodoro_pause_resume_and_clamping(api, pair, start, clock):
     clock.advance(150)
     assert heartbeat("tick")["session"]["elapsed_seconds"] == 120
     finished = api("POST", path + "/finish", a, {"note": "完成"})
-    assert finished["earned_points"] == 5 and finished["session"]["note"] == "完成"
+    assert finished["earned_points"] == 2 and finished["focus_bonus"] == 0 and finished["session"]["note"] == "完成"
     assert finished["session"]["ended_at"] == clock.value
     for action in ("tick", "pause", "resume"):
         heartbeat(action, 409)
@@ -70,12 +70,12 @@ def test_daily_bonus_at_minute_boundary(api, pair, start, clock, partner_state):
     pa = "/focus/" + start(a)["id"]
     clock.advance(60)
     result = api("POST", pa + "/finish", a)
-    assert (result["earned_points"], result["co_study_bonus"]) == (5, 15)
+    assert (result["earned_points"], result["co_study_bonus"]) == (1, 20)
     if partner_state != "completed":
         assert api("POST", pb + "/finish", b)["co_study_bonus"] == 0
     overview = api("GET", "/couple/overview", b)
     assert overview["couple"]["co_study_bonus_unlocked"] is True
-    assert overview["couple"]["starlight_points"] == 25
+    assert overview["couple"]["starlight_points"] == (23 if partner_state == "running" else 22)
     assert overview["daily_card"]["combined_minutes"] == (3 if partner_state == "running" else 2)
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM couple_daily_bonuses").fetchone()[0] == 1
@@ -87,7 +87,7 @@ def test_midnight_and_streak_with_focus_and_checkin(api, pair, plan, start, cloc
     first_day = clock.day
     left, right = start(a)["id"], start(b)["id"]
     clock.advance(60)
-    assert api("POST", f"/focus/{left}/finish", a)["co_study_bonus"] == 15
+    assert api("POST", f"/focus/{left}/finish", a)["co_study_bonus"] == 20
     api("POST", f"/focus/{right}/finish", b)
     clock.advance(60)
     assert clock.day != first_day
@@ -99,7 +99,7 @@ def test_midnight_and_streak_with_focus_and_checkin(api, pair, plan, start, cloc
     assert api("POST", f"/focus/{left}/finish", a)["co_study_bonus"] == 0
     right = start(b)["id"]
     clock.advance(60)
-    assert api("POST", f"/focus/{right}/finish", b)["co_study_bonus"] == 15
+    assert api("POST", f"/focus/{right}/finish", b)["co_study_bonus"] == 20
     clock.advance(86400)
     task = plan(a)
     api("POST", f"/plans/{task['id']}/toggle", a)
@@ -123,7 +123,7 @@ def test_paused_partner_under_one_minute_cannot_unlock_bonus(api, pair, start, c
     api("POST", f"/focus/{right}/heartbeat", b, {"action": "pause"})
     clock.advance(61)
     finished = api("POST", f"/focus/{left}/finish", a)
-    assert (finished["earned_points"], finished["co_study_bonus"]) == (5, 0)
+    assert (finished["earned_points"], finished["co_study_bonus"]) == (2, 0)
     assert api("GET", "/couple/overview", b)["couple"]["co_study_bonus_unlocked"] is False
 
 
@@ -153,5 +153,5 @@ def test_concurrent_starts_and_finishes(client, api, pair, start, race, clock):
     clock.advance(600)
     results = race(lambda: post(pa, a), lambda: post(pb, b))
     assert [r.status_code for r in results] == [200, 200]
-    assert sorted(r.json()["co_study_bonus"] for r in results) == [0, 15]
-    assert api("GET", "/rewards", a)["starlight_points"] == 35
+    assert sorted(r.json()["co_study_bonus"] for r in results) == [0, 20]
+    assert api("GET", "/rewards", a)["starlight_points"] == 40

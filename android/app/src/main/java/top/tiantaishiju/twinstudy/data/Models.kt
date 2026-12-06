@@ -65,6 +65,8 @@ data class FocusSession(
     val isPaused: Boolean get() = status == "paused"
     val isActive: Boolean get() = isRunning || isPaused
     val isPomodoro: Boolean get() = mode == "pomodoro"
+    val isBreak: Boolean get() = mode == "break"
+    val isCountdown: Boolean get() = isPomodoro || isBreak
 
     companion object {
         fun fromJson(obj: JSONObject): FocusSession = FocusSession(
@@ -182,7 +184,7 @@ data class RewardCoupon(
             creatorName = obj.optString("creator_name", ""),
             title = obj.optString("title", ""),
             description = obj.optString("description", ""),
-            costPoints = obj.optInt("cost_points", 80),
+            costPoints = obj.optInt("cost_points", 240),
             status = obj.optString("status", "available"),
             redeemedBy = obj.optNullableString("redeemed_by"),
             redeemedByName = obj.optNullableString("redeemed_by_name"),
@@ -204,21 +206,37 @@ data class CoupleSummary(
     val coStudyBonusUnlocked: Boolean,
     val sharedPlanCount: Int? = null,
     val pendingRewardCount: Int? = null,
-    val totalStarlightEarned: Int? = null
+    val totalStarlightEarned: Int? = null,
+    val currentStageMinPoints: Int = 0,
+    val pointsToNextLevel: Int = 0,
+    val myTreeFocusMinutes: Int = 0,
+    val partnerTreeFocusMinutes: Int = 0,
+    val totalTreeFocusMinutes: Int = 0
 ) {
+    fun toTreeSnapshot(): TreeSyncSnapshot = TreeSyncSnapshot(
+        coupleId = id,
+        treeLevel = treeLevel,
+        growthPoints = totalStarlightEarned ?: starlightPoints
+    )
+
     companion object {
         fun fromJson(obj: JSONObject): CoupleSummary = CoupleSummary(
             id = obj.optString("id", ""),
             starlightPoints = obj.optInt("starlight_points", 0),
             treeLevel = obj.optInt("tree_level", 1),
             treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
-            nextLevelPoints = obj.optInt("next_level_points", 100),
+            nextLevelPoints = obj.optInt("next_level_points", 300),
             pairedDays = obj.optInt("paired_days", 1),
             todayCombinedMinutes = obj.optInt("today_combined_minutes", 0),
             coStudyBonusUnlocked = obj.optBoolean("co_study_bonus_unlocked", false),
             sharedPlanCount = if (obj.isNull("shared_plan_count")) null else obj.getInt("shared_plan_count"),
             pendingRewardCount = if (obj.isNull("pending_reward_count")) null else obj.getInt("pending_reward_count"),
-            totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned")
+            totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned"),
+            currentStageMinPoints = obj.optInt("current_stage_min_points", 0),
+            pointsToNextLevel = obj.optInt("points_to_next_level", 0),
+            myTreeFocusMinutes = obj.optInt("my_tree_focus_minutes", 0),
+            partnerTreeFocusMinutes = obj.optInt("partner_tree_focus_minutes", 0),
+            totalTreeFocusMinutes = obj.optInt("total_tree_focus_minutes", 0)
         )
     }
 }
@@ -357,17 +375,32 @@ data class FinishFocusResult(
     val coStudyBonus: Int,
     val starlightPoints: Int,
     val treeLevel: Int,
-    val treeStageName: String
+    val treeStageName: String,
+    val previousTreeLevel: Int = treeLevel,
+    val leveledUp: Boolean = false,
+    val nextLevelPoints: Int = EnergyTreeProgression.stageForLevel(treeLevel).nextPoints,
+    val totalStarlightEarned: Int? = null,
+    val focusBonus: Int = 0,
+    val isAutoCompleted: Boolean = false
 ) {
     companion object {
-        fun fromJson(obj: JSONObject): FinishFocusResult = FinishFocusResult(
-            session = FocusSession.fromJson(obj.optJSONObject("session") ?: JSONObject()),
-            earnedPoints = obj.optInt("earned_points", 0),
-            coStudyBonus = obj.optInt("co_study_bonus", 0),
-            starlightPoints = obj.optInt("starlight_points", 0),
-            treeLevel = obj.optInt("tree_level", 1),
-            treeStageName = obj.optString("tree_stage_name", "嫩芽萌动")
-        )
+        fun fromJson(obj: JSONObject): FinishFocusResult {
+            val level = obj.optInt("tree_level", 1)
+            val fallbackNext = EnergyTreeProgression.stageForLevel(level).nextPoints
+            return FinishFocusResult(
+                session = FocusSession.fromJson(obj.optJSONObject("session") ?: JSONObject()),
+                earnedPoints = obj.optInt("earned_points", 0),
+                coStudyBonus = obj.optInt("co_study_bonus", 0),
+                starlightPoints = obj.optInt("starlight_points", 0),
+                treeLevel = level,
+                treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
+                previousTreeLevel = if (obj.isNull("previous_tree_level")) level else obj.optInt("previous_tree_level", level),
+                leveledUp = obj.optBoolean("leveled_up", false),
+                nextLevelPoints = if (obj.isNull("next_level_points")) fallbackNext else obj.optInt("next_level_points", fallbackNext),
+                totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned"),
+                focusBonus = obj.optInt("focus_bonus", 0)
+            )
+        }
     }
 }
 
@@ -383,7 +416,7 @@ data class RewardsResponse(
             starlightPoints = obj.optInt("starlight_points", 0),
             treeLevel = obj.optInt("tree_level", 1),
             treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
-            nextLevelPoints = obj.optInt("next_level_points", 100),
+            nextLevelPoints = obj.optInt("next_level_points", 300),
             rewards = obj.optJSONArray("rewards").toList { RewardCoupon.fromJson(it) }
         )
     }
@@ -511,7 +544,7 @@ object TimerMath {
     const val MAX_FREE_SECONDS = 240 * 60
 
     fun maxSecondsFor(session: FocusSession): Int {
-        return if (session.isPomodoro) {
+        return if (session.isCountdown) {
             max(60, session.plannedMinutes * 60)
         } else {
             MAX_FREE_SECONDS
@@ -533,13 +566,13 @@ object TimerMath {
     }
 
     fun computeRemainingSeconds(session: FocusSession, liveElapsedSeconds: Int): Int {
-        if (!session.isPomodoro) return 0
+        if (!session.isCountdown) return 0
         val target = max(60, session.plannedMinutes * 60)
         return max(0, target - liveElapsedSeconds)
     }
 
     fun computeDisplaySeconds(session: FocusSession, liveElapsedSeconds: Int): Int {
-        return if (session.isPomodoro) {
+        return if (session.isCountdown) {
             computeRemainingSeconds(session, liveElapsedSeconds)
         } else {
             liveElapsedSeconds.coerceIn(0, MAX_FREE_SECONDS)
@@ -553,7 +586,7 @@ object TimerMath {
     }
 
     fun progressFraction(session: FocusSession, liveElapsedSeconds: Int): Float {
-        return if (session.isPomodoro) {
+        return if (session.isCountdown) {
             val total = max(1, session.plannedMinutes * 60)
             (liveElapsedSeconds.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         } else {
@@ -576,7 +609,70 @@ object TimerMath {
     }
 }
 
+data class PomodoroBreakState(
+    val id: String,
+    val totalSeconds: Int,
+    val endEpochMs: Long,
+    val isLongBreak: Boolean,
+    val completedRoundInCycle: Int,
+    val lastSubject: String,
+    val lastPlannedMinutes: Int
+) {
+    val plannedMinutes: Int get() = (totalSeconds / 60).coerceAtLeast(1)
+
+    fun remainingSeconds(nowEpochMs: Long): Int {
+        if (endEpochMs <= nowEpochMs) return 0
+        return ((endEpochMs - nowEpochMs + 999L) / 1000L).toInt().coerceIn(0, totalSeconds)
+    }
+
+    fun elapsedSeconds(nowEpochMs: Long): Int {
+        return (totalSeconds - remainingSeconds(nowEpochMs)).coerceIn(0, totalSeconds)
+    }
+
+    fun progressFraction(nowEpochMs: Long): Float {
+        if (totalSeconds <= 0) return 1f
+        return (elapsedSeconds(nowEpochMs).toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
+object PomodoroBreakCycle {
+    const val SHORT_BREAK_SECONDS = 5 * 60
+    const val LONG_BREAK_SECONDS = 15 * 60
+    const val ROUNDS_PER_LONG_BREAK = 4
+
+    data class AdvanceResult(
+        val nextStoredCount: Int,
+        val completedRoundInCycle: Int,
+        val isLongBreak: Boolean,
+        val durationSeconds: Int
+    )
+
+    fun normalizedCountForDate(storedCount: Int, storedDate: String?, todayDate: String): Int {
+        if (storedDate != todayDate) return 0
+        return storedCount.coerceIn(0, ROUNDS_PER_LONG_BREAK - 1)
+    }
+
+    fun advanceOnNaturalCompletion(
+        storedCount: Int,
+        storedDate: String?,
+        todayDate: String
+    ): AdvanceResult {
+        val current = normalizedCountForDate(storedCount, storedDate, todayDate)
+        val completedRound = current + 1
+        val isLong = completedRound >= ROUNDS_PER_LONG_BREAK
+        return AdvanceResult(
+            nextStoredCount = if (isLong) 0 else completedRound,
+            completedRoundInCycle = completedRound,
+            isLongBreak = isLong,
+            durationSeconds = if (isLong) LONG_BREAK_SECONDS else SHORT_BREAK_SECONDS
+        )
+    }
+}
+
 object EnergyTreeProgression {
+    const val RING_BASE_POINTS = 24_000
+    const val RING_STEP_POINTS = 8_000
+
     data class Stage(
         val level: Int,
         val name: String,
@@ -585,28 +681,121 @@ object EnergyTreeProgression {
     )
 
     val stages = listOf(
-        Stage(1, "嫩芽萌动", 0, 100),
-        Stage(2, "晨露小苗", 100, 300),
-        Stage(3, "向阳枝桠", 300, 650),
-        Stage(4, "繁花初绽", 650, 1200),
-        Stage(5, "星光树冠", 1200, 2000),
-        Stage(6, "双星守望树", 2000, 2000)
+        Stage(1, "嫩芽萌动", 0, 300),
+        Stage(2, "晨露小苗", 300, 1500),
+        Stage(3, "向阳枝桠", 1500, 5000),
+        Stage(4, "繁花初绽", 5000, 12000),
+        Stage(5, "星光树冠", 12000, 24000),
+        Stage(6, "双星守望树", 24000, 32000)
     )
 
     fun stageForLevel(level: Int): Stage {
-        return stages.firstOrNull { it.level == level } ?: stages.first()
+        if (level <= 1) return stages.first()
+        if (level <= stages.size) return stages[level - 1]
+        val extraRings = level - stages.size
+        val minPts = RING_BASE_POINTS + extraRings * RING_STEP_POINTS
+        return Stage(
+            level = level,
+            name = "守望年轮·第${extraRings}圈",
+            minPoints = minPts,
+            nextPoints = minPts + RING_STEP_POINTS
+        )
     }
 
     fun stageForPoints(totalEarned: Int): Stage {
-        return stages.lastOrNull { totalEarned >= it.minPoints } ?: stages.first()
+        val safe = max(0, totalEarned)
+        if (safe >= RING_BASE_POINTS) {
+            val extraRings = (safe - RING_BASE_POINTS) / RING_STEP_POINTS
+            return stageForLevel(stages.size + extraRings)
+        }
+        return stages.lastOrNull { safe >= it.minPoints } ?: stages.first()
     }
 
     fun levelProgressFraction(treeLevel: Int, starlightPoints: Int, nextLevelPoints: Int): Float {
         val currentStage = stageForLevel(treeLevel)
-        if (treeLevel >= 6 || nextLevelPoints <= currentStage.minPoints) return 1f
-        val span = max(1, nextLevelPoints - currentStage.minPoints)
+        val effectiveNext = if (nextLevelPoints > currentStage.minPoints) {
+            nextLevelPoints
+        } else {
+            currentStage.nextPoints
+        }
+        val span = max(1, effectiveNext - currentStage.minPoints)
         val clamped = max(0, starlightPoints - currentStage.minPoints)
         return min(1f, clamped.toFloat() / span.toFloat())
+    }
+}
+
+enum class TwinHapticEvent {
+    TAP_LIGHT,
+    TASK_CHECK,
+    FOCUS_START,
+    FOCUS_PAUSE_RESUME,
+    FOCUS_SETTLE,
+    TREE_LEVEL_UP,
+    WARNING_REJECT
+}
+
+enum class TreeVisualCue {
+    NONE,
+    NOURISH_GLOW,
+    STAGE_UP_BURST
+}
+
+data class TreeSyncSnapshot(
+    val coupleId: String,
+    val treeLevel: Int,
+    val growthPoints: Int
+)
+
+data class TreeFeedbackCue(
+    val haptic: TwinHapticEvent?,
+    val visual: TreeVisualCue,
+    val leveledUpTo: Int?
+)
+
+object TwinFeedbackEngine {
+    fun evaluateTreeTransition(
+        previous: TreeSyncSnapshot?,
+        current: TreeSyncSnapshot?
+    ): TreeFeedbackCue {
+        if (current == null) {
+            return TreeFeedbackCue(null, TreeVisualCue.NONE, null)
+        }
+        if (previous == null || previous.coupleId != current.coupleId) {
+            return TreeFeedbackCue(null, TreeVisualCue.NONE, null)
+        }
+        if (current.treeLevel > previous.treeLevel) {
+            return TreeFeedbackCue(
+                haptic = TwinHapticEvent.TREE_LEVEL_UP,
+                visual = TreeVisualCue.STAGE_UP_BURST,
+                leveledUpTo = current.treeLevel
+            )
+        }
+        if (current.growthPoints > previous.growthPoints) {
+            return TreeFeedbackCue(
+                haptic = null,
+                visual = TreeVisualCue.NOURISH_GLOW,
+                leveledUpTo = null
+            )
+        }
+        return TreeFeedbackCue(null, TreeVisualCue.NONE, null)
+    }
+
+    fun evaluateFocusSettleCue(
+        lastProcessedSessionId: String?,
+        result: FinishFocusResult?,
+        lastCelebratedTreeLevel: Int = 0,
+        timerVibrationEnabled: Boolean = false
+    ): TwinHapticEvent? {
+        if (result == null || result.session.id == lastProcessedSessionId) {
+            return null
+        }
+        if (result.isAutoCompleted && !timerVibrationEnabled) {
+            return null
+        }
+        if (result.leveledUp) {
+            return if (result.treeLevel > lastCelebratedTreeLevel) TwinHapticEvent.TREE_LEVEL_UP else null
+        }
+        return TwinHapticEvent.FOCUS_SETTLE
     }
 }
 

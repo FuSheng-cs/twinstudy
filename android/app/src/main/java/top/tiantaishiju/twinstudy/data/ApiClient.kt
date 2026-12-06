@@ -167,14 +167,15 @@ class ApiClient(
         return PlanTask.fromJson(res.optJSONObject("task") ?: res)
     }
 
-    suspend fun togglePlan(planId: String, completed: Boolean? = null): Pair<PlanTask, Int> {
+    suspend fun togglePlan(planId: String, completed: Boolean? = null): Triple<PlanTask, Int, Int> {
         val payload = JSONObject().apply {
             if (completed != null) put("completed", completed)
         }
         val res = execute("POST", "${baseUrl()}/api/v1/plans/${encode(planId)}/toggle", payload, requiresAuth = true)
         val task = PlanTask.fromJson(res.optJSONObject("task") ?: res)
         val starlight = res.optInt("starlight_points", 0)
-        return task to starlight
+        val pointsDelta = res.optInt("points_delta", 0)
+        return Triple(task, starlight, pointsDelta)
     }
 
     suspend fun deletePlan(planId: String) {

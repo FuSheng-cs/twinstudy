@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import top.tiantaishiju.twinstudy.data.FocusSession
+import top.tiantaishiju.twinstudy.data.PomodoroBreakState
 import top.tiantaishiju.twinstudy.island.CameraDock
 import top.tiantaishiju.twinstudy.island.CutoutPreset
 import top.tiantaishiju.twinstudy.island.FocusIslandView
@@ -39,6 +40,8 @@ internal fun rememberCameraDock(preset: CutoutPreset): CameraDock? {
 fun InAppTwinIsland(
     activeSession: FocusSession?,
     liveElapsedSeconds: Int,
+    activeBreak: PomodoroBreakState? = null,
+    breakRemainingSeconds: Int = 0,
     partnerActive: FocusSession?,
     partnerName: String?,
     partnerAvatar: String?,
@@ -46,18 +49,35 @@ fun InAppTwinIsland(
     onTogglePause: () -> Unit,
     onOpenFocusRoom: () -> Unit,
     onFinish: () -> Unit,
+    onSkipBreak: () -> Unit = {},
     dock: CameraDock?,
     previewPayload: LiveIslandPayload?,
     onStopPreview: () -> Unit
 ) {
     val my = activeSession?.takeIf { it.isActive }
     val partner = partnerActive?.takeIf { it.isActive }
-    val session = my ?: partner
-    val onlyPartner = my == null && previewPayload == null
-    val payload = if (my == null && previewPayload != null) previewPayload else {
-        session ?: return
-        LiveIslandPayload(session.id, session.subject, session.mode, session.plannedMinutes, session.status,
-            if (onlyPartner) session.elapsedSeconds else liveElapsedSeconds, partnerName, partnerAvatar, partner?.subject)
+    val onlyPartner = my == null && activeBreak == null && previewPayload == null
+    val payload = when {
+        my == null && activeBreak == null && previewPayload != null -> previewPayload
+        my != null -> LiveIslandPayload(
+            my.id, my.subject, my.mode, my.plannedMinutes, my.status,
+            liveElapsedSeconds, partnerName, partnerAvatar, partner?.subject
+        )
+        activeBreak != null -> LiveIslandPayload(
+            sessionId = activeBreak.id,
+            subject = if (activeBreak.isLongBreak) "深度长休" else "课间休息",
+            mode = "break",
+            plannedMinutes = activeBreak.plannedMinutes,
+            status = "running",
+            liveElapsedSeconds = (activeBreak.totalSeconds - breakRemainingSeconds).coerceIn(0, activeBreak.totalSeconds),
+            isLongBreak = activeBreak.isLongBreak,
+            breakRoundInCycle = activeBreak.completedRoundInCycle
+        )
+        partner != null -> LiveIslandPayload(
+            partner.id, partner.subject, partner.mode, partner.plannedMinutes, partner.status,
+            partner.elapsedSeconds, partnerName, partnerAvatar, partner.subject
+        )
+        else -> return
     }
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -70,7 +90,11 @@ fun InAppTwinIsland(
     AndroidView(factory = { island }, modifier = Modifier.fillMaxWidth().offset(y = with(density) { y.toDp() })) {
         it.onToggle = onTogglePause
         it.onOpenRoom = onOpenFocusRoom
-        it.onFinish = if (payload.isPreview) onStopPreview else onFinish
+        it.onFinish = when {
+            payload.isPreview -> onStopPreview
+            payload.isBreak -> onSkipBreak
+            else -> onFinish
+        }
         it.onExpansion = { open -> expanded = open }
         it.configure(dock, context.resources.displayMetrics.widthPixels, safeTop - y)
         it.bind(payload, onlyPartner, isBusy)

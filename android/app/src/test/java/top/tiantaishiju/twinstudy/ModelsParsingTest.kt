@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.tiantaishiju.twinstudy.data.CoupleOverview
+import top.tiantaishiju.twinstudy.data.CoupleSummary
 import top.tiantaishiju.twinstudy.data.EnergyTreeProgression
 import top.tiantaishiju.twinstudy.data.FinishFocusResult
 import top.tiantaishiju.twinstudy.data.FocusHistoryResponse
@@ -201,6 +202,12 @@ class ModelsParsingTest {
         assertEquals(25, finish.earnedPoints)
         assertEquals(15, finish.coStudyBonus)
         assertEquals("晨露小苗", finish.treeStageName)
+        // Legacy v2.1.0 server omitting new fields falls back cleanly
+        assertEquals(2, finish.previousTreeLevel)
+        assertFalse(finish.leveledUp)
+        assertEquals(1500, finish.nextLevelPoints)
+        assertNull(finish.totalStarlightEarned)
+        assertEquals(0, finish.focusBonus)
 
         val rewards = RewardsResponse.fromJson(
             JSONObject(
@@ -242,11 +249,141 @@ class ModelsParsingTest {
     @Test
     fun energyTreeStagesMatchContract() {
         assertEquals("嫩芽萌动", EnergyTreeProgression.stageForPoints(0).name)
-        assertEquals("晨露小苗", EnergyTreeProgression.stageForPoints(100).name)
-        assertEquals("向阳枝桠", EnergyTreeProgression.stageForPoints(300).name)
-        assertEquals("繁花初绽", EnergyTreeProgression.stageForPoints(650).name)
-        assertEquals("星光树冠", EnergyTreeProgression.stageForPoints(1200).name)
-        assertEquals("双星守望树", EnergyTreeProgression.stageForPoints(2000).name)
-        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(2, 200, 300), 0.001f)
+        assertEquals("嫩芽萌动", EnergyTreeProgression.stageForPoints(299).name)
+        assertEquals("晨露小苗", EnergyTreeProgression.stageForPoints(300).name)
+        assertEquals("晨露小苗", EnergyTreeProgression.stageForPoints(1499).name)
+        assertEquals("向阳枝桠", EnergyTreeProgression.stageForPoints(1500).name)
+        assertEquals("向阳枝桠", EnergyTreeProgression.stageForPoints(4999).name)
+        assertEquals("繁花初绽", EnergyTreeProgression.stageForPoints(5000).name)
+        assertEquals("繁花初绽", EnergyTreeProgression.stageForPoints(11999).name)
+        assertEquals("星光树冠", EnergyTreeProgression.stageForPoints(12000).name)
+        assertEquals("星光树冠", EnergyTreeProgression.stageForPoints(23999).name)
+        assertEquals("双星守望树", EnergyTreeProgression.stageForPoints(24000).name)
+        assertEquals("双星守望树", EnergyTreeProgression.stageForPoints(31999).name)
+        assertEquals(7, EnergyTreeProgression.stageForPoints(32000).level)
+        assertEquals("守望年轮·第1圈", EnergyTreeProgression.stageForPoints(32000).name)
+        assertEquals(40000, EnergyTreeProgression.stageForPoints(32000).nextPoints)
+        assertEquals(8, EnergyTreeProgression.stageForPoints(40000).level)
+        assertEquals("守望年轮·第2圈", EnergyTreeProgression.stageForPoints(40000).name)
+        assertEquals(48000, EnergyTreeProgression.stageForPoints(40000).nextPoints)
+
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(1, 150, 300), 0.001f)
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(2, 900, 1500), 0.001f)
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(3, 3250, 5000), 0.001f)
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(4, 8500, 12000), 0.001f)
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(5, 18000, 24000), 0.001f)
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(6, 28000, 32000), 0.001f)
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(7, 36000, 40000), 0.001f)
+        // Fallback when nextLevelPoints <= minPoints
+        assertEquals(0.5f, EnergyTreeProgression.levelProgressFraction(6, 28000, 0), 0.001f)
+        assertEquals(32000, EnergyTreeProgression.stageForLevel(6).nextPoints)
+    }
+
+    @Test
+    fun parseEnrichedCoupleSummaryAndFinishFocus() {
+        val legacyCouple = CoupleSummary.fromJson(
+            JSONObject(
+                """
+                {
+                  "id": "c_legacy",
+                  "starlight_points": 420,
+                  "tree_level": 2,
+                  "tree_stage_name": "晨露小苗",
+                  "next_level_points": 1500,
+                  "paired_days": 5,
+                  "today_combined_minutes": 40,
+                  "co_study_bonus_unlocked": false
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(0, legacyCouple.currentStageMinPoints)
+        assertEquals(0, legacyCouple.pointsToNextLevel)
+        assertEquals(0, legacyCouple.myTreeFocusMinutes)
+        assertEquals(0, legacyCouple.partnerTreeFocusMinutes)
+        assertEquals(0, legacyCouple.totalTreeFocusMinutes)
+        assertEquals(420, legacyCouple.toTreeSnapshot().growthPoints)
+
+        val enrichedCouple = CoupleSummary.fromJson(
+            JSONObject(
+                """
+                {
+                  "id": "c_1",
+                  "starlight_points": 380,
+                  "tree_level": 2,
+                  "tree_stage_name": "晨露小苗",
+                  "next_level_points": 1500,
+                  "shared_plan_count": 2,
+                  "pending_reward_count": 1,
+                  "total_starlight_earned": 620,
+                  "paired_days": 8,
+                  "today_combined_minutes": 75,
+                  "co_study_bonus_unlocked": true,
+                  "current_stage_min_points": 300,
+                  "points_to_next_level": 880,
+                  "my_tree_focus_minutes": 90,
+                  "partner_tree_focus_minutes": 60,
+                  "total_tree_focus_minutes": 150
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(300, enrichedCouple.currentStageMinPoints)
+        assertEquals(880, enrichedCouple.pointsToNextLevel)
+        assertEquals(90, enrichedCouple.myTreeFocusMinutes)
+        assertEquals(60, enrichedCouple.partnerTreeFocusMinutes)
+        assertEquals(150, enrichedCouple.totalTreeFocusMinutes)
+        assertEquals(620, enrichedCouple.toTreeSnapshot().growthPoints)
+
+        val enrichedFinish = FinishFocusResult.fromJson(
+            JSONObject(
+                """
+                {
+                  "session": { "id": "f_2", "user_id": "u_1", "subject": "英语", "mode": "pomodoro", "planned_minutes": 25, "status": "completed", "elapsed_seconds": 1500, "earned_points": 30 },
+                  "earned_points": 30,
+                  "focus_bonus": 5,
+                  "co_study_bonus": 20,
+                  "starlight_points": 320,
+                  "tree_level": 2,
+                  "tree_stage_name": "晨露小苗",
+                  "previous_tree_level": 1,
+                  "leveled_up": true,
+                  "next_level_points": 1500,
+                  "total_starlight_earned": 320
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(5, enrichedFinish.focusBonus)
+        assertEquals(20, enrichedFinish.coStudyBonus)
+        assertEquals(1, enrichedFinish.previousTreeLevel)
+        assertTrue(enrichedFinish.leveledUp)
+        assertEquals(1500, enrichedFinish.nextLevelPoints)
+        assertEquals(320, enrichedFinish.totalStarlightEarned)
+
+        val annualRingFinish = FinishFocusResult.fromJson(
+            JSONObject(
+                """
+                {
+                  "session": { "id": "f_3", "user_id": "u_1", "subject": "论文", "mode": "free", "planned_minutes": 0, "status": "completed", "elapsed_seconds": 3600, "earned_points": 75 },
+                  "earned_points": 75,
+                  "focus_bonus": 15,
+                  "co_study_bonus": 0,
+                  "starlight_points": 1200,
+                  "tree_level": 7,
+                  "tree_stage_name": "守望年轮·第1圈",
+                  "previous_tree_level": 6,
+                  "leveled_up": true,
+                  "next_level_points": 40000,
+                  "total_starlight_earned": 32030
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(7, annualRingFinish.treeLevel)
+        assertEquals("守望年轮·第1圈", annualRingFinish.treeStageName)
+        assertEquals(40000, annualRingFinish.nextLevelPoints)
+        assertEquals(32030, annualRingFinish.totalStarlightEarned)
+        assertEquals(15, annualRingFinish.focusBonus)
     }
 }

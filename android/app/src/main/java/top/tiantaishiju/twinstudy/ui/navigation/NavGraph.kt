@@ -57,6 +57,7 @@ import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.service.FocusTimerService
 import top.tiantaishiju.twinstudy.ui.components.InAppTwinIsland
 import top.tiantaishiju.twinstudy.ui.components.rememberCameraDock
+import top.tiantaishiju.twinstudy.ui.haptics.rememberTwinHaptics
 import top.tiantaishiju.twinstudy.ui.screens.FocusRoomScreen
 import top.tiantaishiju.twinstudy.ui.screens.HomeDashboardScreen
 import top.tiantaishiju.twinstudy.ui.screens.NudgeInteractScreen
@@ -92,6 +93,13 @@ fun TwinStudyRoot(
     val requestedTab by requestedTabFlow.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val haptics = rememberTwinHaptics()
+
+    LaunchedEffect(uiState.pendingTimerReminderHaptic) {
+        val event = uiState.pendingTimerReminderHaptic ?: return@LaunchedEffect
+        haptics.perform(event)
+        repository.consumePendingTimerReminderHaptic()
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -143,9 +151,10 @@ fun TwinStudyRoot(
         val islandDiagnostics by FocusTimerService.diagnostics.collectAsStateWithLifecycle()
         val isOnFocusTab = currentDestination?.hierarchy?.any { it.route == MainTab.Focus.route } == true
         val activeSession = uiState.focusState?.active
+        val activeBreak = uiState.activeBreak
         val partnerActive = uiState.focusState?.partnerActive ?: uiState.overview?.partner?.activeFocus
-        val previewPayload = if (activeSession?.isActive == true) null else islandDiagnostics.previewPayload
-        val showInAppIsland = (!isOnFocusTab && (activeSession?.isActive == true || partnerActive?.isActive == true)) ||
+        val previewPayload = if (activeSession?.isActive == true || activeBreak != null) null else islandDiagnostics.previewPayload
+        val showInAppIsland = (!isOnFocusTab && (activeSession?.isActive == true || activeBreak != null || partnerActive?.isActive == true)) ||
             previewPayload != null
 
         val unreadCount = maxOf(
@@ -281,6 +290,8 @@ fun TwinStudyRoot(
                     InAppTwinIsland(
                         activeSession = if (isOnFocusTab) null else activeSession,
                         liveElapsedSeconds = uiState.liveElapsedSeconds,
+                        activeBreak = if (isOnFocusTab) null else activeBreak,
+                        breakRemainingSeconds = uiState.breakRemainingSeconds,
                         partnerActive = if (isOnFocusTab) null else partnerActive,
                         partnerName = uiState.overview?.partner?.profile?.displayName,
                         partnerAvatar = uiState.overview?.partner?.profile?.avatarEmoji,
@@ -288,6 +299,7 @@ fun TwinStudyRoot(
                         onTogglePause = { scope.launch { repository.pauseOrResumeFocus() } },
                         onOpenFocusRoom = { navigateToTab(MainTab.Focus.route) },
                         onFinish = { scope.launch { repository.finishFocusSession() } },
+                        onSkipBreak = { repository.skipActiveBreak() },
                         dock = camera,
                         previewPayload = previewPayload,
                         onStopPreview = { repository.stopIslandPreview() }

@@ -123,6 +123,10 @@ def edit(plan_id: str, data: PlanPatch, conn: Conn, me: Me):
     return {"task": for_caller(conn, me, lookup(conn, plan_id))}
 
 
+PLAN_CHECKIN_POINTS = 5
+PLAN_DAILY_REWARD_LIMIT = 3
+
+
 @router.post("/{plan_id}/toggle")
 def toggle(plan_id: str, conn: Conn, me: Me, data: Checkin | None = None):
     plan = writable(conn, me, plan_id)
@@ -131,14 +135,26 @@ def toggle(plan_id: str, conn: Conn, me: Me, data: Checkin | None = None):
     check = conn.execute("SELECT * FROM plan_checkins WHERE plan_id=? AND user_id=?",
                          (plan_id, me["id"])).fetchone()
     desired = data.completed if data and data.completed is not None else check is None
+    now = db.now()
     if desired and check is None:
-        points = 10 if cid else 0
+        points = 0
+        if cid:
+            day_start, day_end = db.day_bounds(db.local_date(now))
+            rewarded_today = conn.execute(
+                """SELECT COUNT(*) FROM plan_checkins
+                   WHERE user_id=? AND awarded_points>0 AND created_at>=? AND created_at<?""",
+                (me["id"], day_start, day_end),
+            ).fetchone()[0]
+            if rewarded_today < PLAN_DAILY_REWARD_LIMIT:
+                points = PLAN_CHECKIN_POINTS
         conn.execute("INSERT INTO plan_checkins VALUES (?,?,?,?,?)",
-                     (plan_id, me["id"], db.now(), points, cid))
-        db.adjust_points(conn, cid, points)
+                     (plan_id, me["id"], now, points, cid if points > 0 else None))
+        if points:
+            db.adjust_points(conn, cid, points)
     elif not desired and check:
         conn.execute("DELETE FROM plan_checkins WHERE plan_id=? AND user_id=?", (plan_id, me["id"]))
-        db.adjust_points(conn, check["awarded_couple_id"], -check["awarded_points"])
+        if check["awarded_points"] and check["awarded_couple_id"]:
+            db.adjust_points(conn, check["awarded_couple_id"], -check["awarded_points"])
     balance = db.growth(conn, cid)["starlight_points"]
     return {"task": for_caller(conn, me, plan), "starlight_points": balance,
             "points_delta": balance - before}

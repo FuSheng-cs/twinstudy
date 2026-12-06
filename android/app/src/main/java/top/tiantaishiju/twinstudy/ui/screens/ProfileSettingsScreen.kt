@@ -73,6 +73,7 @@ import top.tiantaishiju.twinstudy.BuildConfig
 import top.tiantaishiju.twinstudy.data.AppUiState
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.data.TwinConstants
+import top.tiantaishiju.twinstudy.data.TwinHapticEvent
 import top.tiantaishiju.twinstudy.island.CutoutPreset
 import top.tiantaishiju.twinstudy.island.DeviceRomDetector
 import top.tiantaishiju.twinstudy.island.IslandSettingsNavigator
@@ -94,6 +95,7 @@ import top.tiantaishiju.twinstudy.ui.components.TwinTextButton
 import top.tiantaishiju.twinstudy.ui.components.TwinTextField
 import top.tiantaishiju.twinstudy.ui.components.TwinTone
 import top.tiantaishiju.twinstudy.ui.components.TwinTopBar
+import top.tiantaishiju.twinstudy.ui.haptics.rememberTwinHaptics
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 import top.tiantaishiju.twinstudy.ui.theme.TwinMotion
 import top.tiantaishiju.twinstudy.ui.theme.TwinShapes
@@ -108,6 +110,7 @@ fun ProfileSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = rememberTwinHaptics()
     val meProfile = uiState.overview?.me?.profile
     val romInfo = remember { DeviceRomDetector.detect() }
     val islandDiagnostics by FocusTimerService.diagnostics.collectAsStateWithLifecycle()
@@ -425,6 +428,25 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.padding(bottom = TwinSpace.sm)
                         )
                     }
+
+                    TwinDivider()
+
+                    TwinListItem(
+                        title = "计时到点震动提醒",
+                        subtitle = "番茄钟完成与休息结束时轻震提示",
+                        trailing = {
+                            Switch(
+                                checked = uiState.timerVibrationEnabled,
+                                onCheckedChange = { enabled ->
+                                    repository.setTimerVibrationEnabled(enabled)
+                                    if (enabled) {
+                                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                    }
+                                },
+                                colors = switchColors
+                            )
+                        }
+                    )
 
                     TwinDivider()
 

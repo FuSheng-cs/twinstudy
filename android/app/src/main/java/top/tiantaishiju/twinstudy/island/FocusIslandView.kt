@@ -284,10 +284,11 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         if (payload?.sessionId != data.sessionId || partnerOnly != onlyPartner) resetExpansion()
         payload = data
         partnerOnly = onlyPartner
-        isCoStudying = data.isCoStudying || onlyPartner
+        isCoStudying = !data.isBreak && (data.isCoStudying || onlyPartner)
         isRunning = data.isRunning
         chipText = if (onlyPartner) "陪学" else IslandFormatter.shortCriticalText(data)
         accent = when {
+            data.isBreak -> AMBER
             data.isPaused -> AMBER
             isCoStudying -> CORAL
             else -> SAGE
@@ -295,6 +296,7 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         val status = when {
             onlyPartner -> "伙伴自习"
             data.isPreview -> "预览"
+            data.isBreak -> if (data.isLongBreak) "长休中" else "休息中"
             data.isPaused -> "已暂停"
             data.isCoStudying -> "同频"
             data.isPomodoro -> "番茄中"
@@ -302,6 +304,7 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         }
 
         badgeIcon.text = when {
+            data.isBreak -> if (data.isLongBreak) "🌿" else "☕"
             isCoStudying -> data.partnerAvatar?.ifBlank { "🐰" } ?: "🐰"
             data.isPaused -> "☕"
             else -> "🌱"
@@ -312,19 +315,29 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         stateBadge.setTextColor(accent)
         stateBadge.background = shape(withAlpha(accent, 38), 8f)
 
-        subjectView.showText(data.subject)
+        subjectView.showText(
+            when {
+                data.isBreak -> if (data.isLongBreak) "深度长休 15 分钟" else "课间休息 5 分钟"
+                else -> data.subject
+            }
+        )
         timeView.showText(data.clockText)
-        timeView.setTextColor(if (data.isPaused) AMBER else Color.WHITE)
+        timeView.setTextColor(if (data.isPaused || data.isBreak) AMBER else Color.WHITE)
         detailView.showText(
             when {
                 onlyPartner -> "${data.partnerName ?: "伙伴"} · ${if (data.isPaused) "已暂停" else "正在专注"}"
+                data.isBreak -> if (data.isLongBreak) {
+                    "已完成 4/4 轮 · 彻底放松一下"
+                } else {
+                    "已完成 ${data.breakRoundInCycle.coerceIn(1, 4)}/4 轮 · 喝口水放松"
+                }
                 data.isCoStudying -> "${data.partnerName ?: "伙伴"}正在同频学「${data.partnerSubject}」"
                 data.isPomodoro -> "本轮目标 ${data.plannedMinutes} 分钟"
                 else -> "本轮自由专注计时中"
             }
         )
 
-        trackView.visibility = if (data.isPomodoro) VISIBLE else GONE
+        trackView.visibility = if (data.isCountdown) VISIBLE else GONE
         progress = data.progressPermille / 1000f
         (meterView.background as GradientDrawable).setColor(accent)
 
@@ -337,13 +350,19 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         )
         primaryBtn.setTextColor(Color.WHITE)
         primaryBtn.background = pillRipple(withAlpha(accent, 68), 18f)
-        primaryBtn.visibility = if (data.isPreview) GONE else VISIBLE
+        primaryBtn.visibility = if (data.isPreview || data.isBreak) GONE else VISIBLE
         primaryBtn.isEnabled = !busy
 
         finishBtn.visibility = if (onlyPartner) GONE else VISIBLE
-        finishBtn.showText(if (data.isPreview) "结束预览" else "完成")
-        finishBtn.setTextColor(Color(0xFFFFE5DD))
-        finishBtn.background = pillRipple(withAlpha(CORAL, 74), 18f)
+        finishBtn.showText(
+            when {
+                data.isPreview -> "结束预览"
+                data.isBreak -> "跳过休息"
+                else -> "完成"
+            }
+        )
+        finishBtn.setTextColor(if (data.isBreak) Color(0xFFFFF4DE) else Color(0xFFFFE5DD))
+        finishBtn.background = pillRipple(withAlpha(if (data.isBreak) AMBER else CORAL, 74), 18f)
         finishBtn.isEnabled = !busy
 
         roomBtn.visibility = if (onlyPartner) GONE else VISIBLE

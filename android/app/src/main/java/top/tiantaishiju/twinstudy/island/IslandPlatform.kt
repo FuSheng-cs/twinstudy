@@ -197,12 +197,16 @@ data class LiveIslandPayload(
     val partnerName: String? = null,
     val partnerAvatar: String? = null,
     val partnerSubject: String? = null,
-    val isPreview: Boolean = false
+    val isPreview: Boolean = false,
+    val isLongBreak: Boolean = false,
+    val breakRoundInCycle: Int = 0
 ) {
     val isPomodoro: Boolean get() = mode == "pomodoro"
+    val isBreak: Boolean get() = mode == "break"
+    val isCountdown: Boolean get() = isPomodoro || isBreak
     val isRunning: Boolean get() = status == "running"
     val isPaused: Boolean get() = status == "paused"
-    val isCoStudying: Boolean get() = !partnerSubject.isNullOrBlank()
+    val isCoStudying: Boolean get() = !isBreak && !partnerSubject.isNullOrBlank()
 
     private fun toSnapshotSession(): FocusSession = FocusSession(
         id = sessionId,
@@ -254,7 +258,7 @@ object IslandFormatter {
     }
 
     fun computeProgressPermille(payload: LiveIslandPayload): Int {
-        return if (payload.isPomodoro) {
+        return if (payload.isCountdown) {
             val total = max(1, payload.plannedMinutes * 60)
             ((payload.liveElapsedSeconds.toLong() * 1000L) / total.toLong())
                 .toInt()
@@ -270,7 +274,7 @@ object IslandFormatter {
     }
 
     fun computeChronometerBaseWallMs(payload: LiveIslandPayload, nowWallMs: Long): Long {
-        return if (payload.isPomodoro) {
+        return if (payload.isCountdown) {
             nowWallMs + payload.remainingSeconds * 1000L
         } else {
             (nowWallMs - payload.liveElapsedSeconds * 1000L).coerceAtLeast(0L)
@@ -282,6 +286,7 @@ object IslandFormatter {
         val compactClock = shortCriticalText(payload)
         return when {
             payload.isPreview -> "$compactClock · 预览 ${cleanSubject.take(4)}"
+            payload.isBreak -> "${payload.clockText} · ${if (payload.isLongBreak) "深度长休" else "课间休息"}"
             payload.isPaused -> "已暂停 · ${cleanSubject.take(5)} ${payload.clockText}"
             else -> "${payload.clockText} · ${cleanSubject.take(6)}"
         }
@@ -296,6 +301,12 @@ object IslandFormatter {
         val cleanSubject = payload.subject.ifBlank { "专注学习" }
         return when {
             payload.isPreview -> "${shortCriticalText(payload)} · 专注预览"
+            payload.isBreak && payload.remainingSeconds <= 60 ->
+                "${payload.clockText} · ${if (payload.isLongBreak) "深度长休" else "课间休息"}"
+            payload.isBreak -> {
+                val mins = max(1, (payload.remainingSeconds + 59) / 60)
+                "休息剩余 ${mins} 分钟 · ${if (payload.isLongBreak) "深度长休" else "课间休息"}"
+            }
             payload.isPaused -> "已暂停 · ${cleanSubject.take(6)} ${payload.clockText}"
             payload.isPomodoro && payload.remainingSeconds <= 60 ->
                 "${payload.clockText} · ${cleanSubject.take(6)}"
@@ -312,6 +323,12 @@ object IslandFormatter {
     fun contentText(payload: LiveIslandPayload): String {
         return when {
             payload.isPreview -> "切到桌面体验悬浮胶囊 · 点击此处结束"
+            payload.isBreak -> if (payload.isLongBreak) {
+                "已完成 4/4 轮番茄 · 放松 15 分钟再出发"
+            } else {
+                val round = payload.breakRoundInCycle.coerceIn(1, 4)
+                "已完成 $round/4 轮番茄 · 喝口水放松片刻"
+            }
             payload.isCoStudying -> {
                 val pAvatar = payload.partnerAvatar?.ifBlank { "💕" } ?: "💕"
                 val pName = payload.partnerName?.ifBlank { "Ta" } ?: "Ta"
@@ -327,6 +344,7 @@ object IslandFormatter {
         val cleanSubject = payload.subject.ifBlank { "专注" }
         return when {
             payload.isPreview -> "${cleanSubject.take(4)}·预览"
+            payload.isBreak -> if (payload.isLongBreak) "长休中" else "休息中"
             payload.isCoStudying -> cleanSubject.take(4)
             else -> cleanSubject.take(5)
         }
@@ -335,6 +353,7 @@ object IslandFormatter {
     fun subText(payload: LiveIslandPayload): String {
         return when {
             payload.isPreview -> "上岛预览"
+            payload.isBreak -> if (payload.isLongBreak) "🌿 深度长休" else "☕ 课间休息"
             payload.isCoStudying -> "💕 同频共学"
             payload.isPaused -> "休息片刻"
             else -> "双影共学"

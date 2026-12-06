@@ -148,6 +148,92 @@ class SessionStore(context: Context) {
         }
     }
 
+    fun isTimerVibrationEnabled(): Boolean = prefs.getBoolean(KEY_TIMER_VIBRATION_ENABLED, false)
+
+    fun setTimerVibrationEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            prefs.edit().putBoolean(KEY_TIMER_VIBRATION_ENABLED, enabled).apply()
+        }
+    }
+
+    fun getPomodoroCycleCount(todayDate: String): Int {
+        synchronized(lock) {
+            return PomodoroBreakCycle.normalizedCountForDate(
+                storedCount = prefs.getInt(KEY_POMODORO_CYCLE_COUNT, 0),
+                storedDate = prefs.getString(KEY_POMODORO_CYCLE_DATE, null),
+                todayDate = todayDate
+            )
+        }
+    }
+
+    fun getPomodoroCycleDate(): String? = prefs.getString(KEY_POMODORO_CYCLE_DATE, null)
+
+    fun savePomodoroCycle(count: Int, date: String) {
+        synchronized(lock) {
+            prefs.edit()
+                .putInt(KEY_POMODORO_CYCLE_COUNT, count.coerceIn(0, PomodoroBreakCycle.ROUNDS_PER_LONG_BREAK - 1))
+                .putString(KEY_POMODORO_CYCLE_DATE, date)
+                .apply()
+        }
+    }
+
+    fun getActiveBreak(nowEpochMs: Long = System.currentTimeMillis()): PomodoroBreakState? {
+        synchronized(lock) {
+            val id = prefs.getString(KEY_BREAK_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+            val endMs = prefs.getLong(KEY_BREAK_END_MS, 0L)
+            val totalSec = prefs.getInt(KEY_BREAK_TOTAL_SEC, 0)
+            if (endMs <= nowEpochMs || totalSec <= 0) {
+                clearActiveBreakLocked()
+                return null
+            }
+            return PomodoroBreakState(
+                id = id,
+                totalSeconds = totalSec,
+                endEpochMs = endMs,
+                isLongBreak = prefs.getBoolean(KEY_BREAK_IS_LONG, false),
+                completedRoundInCycle = prefs.getInt(KEY_BREAK_ROUND, 1).coerceIn(1, PomodoroBreakCycle.ROUNDS_PER_LONG_BREAK),
+                lastSubject = prefs.getString(KEY_BREAK_LAST_SUBJECT, "高数").orEmpty().ifBlank { "高数" },
+                lastPlannedMinutes = prefs.getInt(KEY_BREAK_LAST_MINUTES, 25).coerceIn(1, 240)
+            )
+        }
+    }
+
+    fun saveActiveBreak(state: PomodoroBreakState?) {
+        synchronized(lock) {
+            if (state == null) {
+                clearActiveBreakLocked()
+                return
+            }
+            prefs.edit()
+                .putString(KEY_BREAK_ID, state.id)
+                .putInt(KEY_BREAK_TOTAL_SEC, state.totalSeconds)
+                .putLong(KEY_BREAK_END_MS, state.endEpochMs)
+                .putBoolean(KEY_BREAK_IS_LONG, state.isLongBreak)
+                .putInt(KEY_BREAK_ROUND, state.completedRoundInCycle)
+                .putString(KEY_BREAK_LAST_SUBJECT, state.lastSubject)
+                .putInt(KEY_BREAK_LAST_MINUTES, state.lastPlannedMinutes)
+                .apply()
+        }
+    }
+
+    fun clearActiveBreak() {
+        synchronized(lock) {
+            clearActiveBreakLocked()
+        }
+    }
+
+    private fun clearActiveBreakLocked() {
+        prefs.edit()
+            .remove(KEY_BREAK_ID)
+            .remove(KEY_BREAK_TOTAL_SEC)
+            .remove(KEY_BREAK_END_MS)
+            .remove(KEY_BREAK_IS_LONG)
+            .remove(KEY_BREAK_ROUND)
+            .remove(KEY_BREAK_LAST_SUBJECT)
+            .remove(KEY_BREAK_LAST_MINUTES)
+            .apply()
+    }
+
     fun getSeenNudgeIds(): List<String> {
         synchronized(lock) {
             val raw = prefs.getString(KEY_SEEN_NUDGE_IDS, "[]") ?: "[]"
@@ -183,6 +269,15 @@ class SessionStore(context: Context) {
                 .remove(KEY_DISPLAY_NAME)
                 .remove(KEY_AVATAR_EMOJI)
                 .remove(KEY_SEEN_NUDGE_IDS)
+                .remove(KEY_POMODORO_CYCLE_COUNT)
+                .remove(KEY_POMODORO_CYCLE_DATE)
+                .remove(KEY_BREAK_ID)
+                .remove(KEY_BREAK_TOTAL_SEC)
+                .remove(KEY_BREAK_END_MS)
+                .remove(KEY_BREAK_IS_LONG)
+                .remove(KEY_BREAK_ROUND)
+                .remove(KEY_BREAK_LAST_SUBJECT)
+                .remove(KEY_BREAK_LAST_MINUTES)
                 .apply()
         }
     }
@@ -203,5 +298,15 @@ class SessionStore(context: Context) {
         private const val KEY_FLOATING_ISLAND_ENABLED = "floating_island_enabled"
         private const val KEY_CUTOUT_PRESET = "cutout_preset_key"
         private const val KEY_VIVO_SUPERX_ENABLED = "vivo_superx_enabled"
+        private const val KEY_TIMER_VIBRATION_ENABLED = "timer_vibration_enabled"
+        private const val KEY_POMODORO_CYCLE_COUNT = "pomodoro_cycle_count"
+        private const val KEY_POMODORO_CYCLE_DATE = "pomodoro_cycle_date"
+        private const val KEY_BREAK_ID = "active_break_id"
+        private const val KEY_BREAK_TOTAL_SEC = "active_break_total_sec"
+        private const val KEY_BREAK_END_MS = "active_break_end_ms"
+        private const val KEY_BREAK_IS_LONG = "active_break_is_long"
+        private const val KEY_BREAK_ROUND = "active_break_round"
+        private const val KEY_BREAK_LAST_SUBJECT = "active_break_last_subject"
+        private const val KEY_BREAK_LAST_MINUTES = "active_break_last_minutes"
     }
 }
