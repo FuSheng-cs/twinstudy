@@ -1,0 +1,15 @@
+/target/
+*.log
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+auth.json
+settings.json
+break_state.json
+local_todos.json
+pending_settlement.json
+geometry.json

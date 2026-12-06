@@ -1,12 +1,8 @@
 # 变更记录
 
-## 待发布
+## 2.2.0 · 2026-12-06
 
-- 暂无
-
-## 2.2.0 · 2026-12-05
-
-- **双人共养小树数值重构、自习室体验与动效触觉反馈升级（`v2.2.0`）**：
+- **双人共养小树数值重构、自习室体验、动效触觉反馈升级与 Windows 11 轻量化桌面端正式上线（`v2.2.0`）**：
   - **双人共养小树成长机制与数值系统重设计**：
     - 确立长线 6 阶 + 无限年轮成长体系：`Lv.1 嫩芽萌动 (0)` → `Lv.2 晨露小苗 (300)` → `Lv.3 向阳枝桠 (1,500)` → `Lv.4 繁花初绽 (5,000)` → `Lv.5 星光树冠 (12,000)` → `Lv.6 双星守望树 (24,000)` → `Lv.7+ 守望年轮·第 N 圈`（每 `+8,000` 升 1 圈，永不封顶，`EnergyTreeCanvas` 同步叠加金色年轮光环）。
     - 重构星光与成长值防刷产出规则：配对专注按真实时长 `1 分钟 = 1 点`（取消 1 分钟保底 5 点），单次满 `25 / 45 / 60` 分钟分别额外奖励 `+5 / +10 / +15`；每日同频共学加成提升至 `+20`；计划打卡调整为 `+5` 且每人每日最多计 3 次奖励（取消勾选自动回退配额）。
@@ -19,8 +15,11 @@
     - 自习室新增极简暖琥珀色休息视图（倒计时圆环 + 轮次胶囊 + 放松提示 + 唯一「跳过休息」按钮），结算弹窗联动展示已自动进入短/长休，休息结束后发通知并回到准备态自动保留上一轮科目与时长。
     - `FocusTimerService`、应用内开孔灵动岛、桌面悬浮胶囊与实况通知无缝衔接休息模式（暖琥珀色胶囊显示剩余时间，展开与通知栏仅保留一键「跳过休息」）。
     - 在「我的 → 通知与显示」新增 **「计时到点震动提醒」** 开关（**默认关闭**），仅控制番茄钟自然归零与休息结束提醒震动（震感与界面轻触觉保持一致，关闭时通知静默不震动）；其余界面交互触觉反馈保持常开。
-  - **基线保持与版本同步**：完整保留暖色视觉体系、约定奖励券直接兑换、Q 弹灵动岛与 Android 16 实况通知、应用内 GitHub 检查更新及折叠式个人设置；同步更新 `server/config.py`、`pyproject.toml`、`android/app/build.gradle`（`versionCode = 10`、`versionName = "2.2.0"`）与 `tests/test_e2e_sync.py`。
-  - **涉及模块**：`server/db.py`、`server/couple.py`、`server/focus.py`、`server/plans.py`、`server/config.py`、`android/.../data/`、`android/.../ui/haptics/`、`android/.../ui/components/Components.kt`、`android/.../ui/screens/`（`HomeDashboardScreen`、`FocusRoomScreen`、`NudgeInteractScreen`）及对应单测/端到端测试。 [版本记录](docs/releases/2.2.0.md)
+  - **新增 Windows 11 轻量化配套桌面端（`desktop/`）**：
+    - 基于 Rust + `egui` + `egui_software_backend` + `winit` + `softbuffer` + `ureq` + `windows-sys` 构建单文件绿色可执行程序（~`9.3 MB`，运行内存 ~`32–55 MB`），聚焦 Todo 待办管理、番茄钟/自由计时、自动 5/15 分钟课间休息、低存在感悬浮迷你小窗（`332×92` 展开条与 `2.5s` 自动收缩 `172×76` 胶囊）、窗口置顶/40%–100% 透明度/位置锁定/80%–140% 缩放/系统托盘、6 套主题（默认双影暖绿）与 3 套字体风格（雅黑 UI / 现代等线 / 温润圆体），默认连接生产地址 `https://tiantaishiju.top/twinstudy` 并支持离线使用。
+    - 完成交互修复与视觉打磨：全局禁用静态标签选中与拖拽粘连防护、Win11 原生 DWM 圆角与主题细边、无斜杠 `0` 的 Bahnschrift 等宽对齐数字时钟、零额外内存占用的半粗体层级；修复展开计时卡片切入迷你小窗偶发高度未收缩问题（按钮区点击微抖动不再误触发 `StartDrag`、窗口尺寸同步持续校验真实 Win32 客户区并自愈、禁用 `WS_MAXIMIZEBOX` 与主线程托盘唤醒）。
+  - **基线保持与全端版本同步**：完整保留暖色视觉体系、约定奖励券直接兑换、Q 弹灵动岛与 Android 16 实况通知、应用内 GitHub 检查更新及折叠式个人设置；同步统一 `server/config.py`、`pyproject.toml`、`android/app/build.gradle`（`versionCode = 10`、`versionName = "2.2.0"`）与 `desktop/Cargo.toml` 为 `2.2.0`，完成生产服务端升级与 GitHub Release `v2.2.0` 双端交付。
+  - **涉及模块**：`server/`、`android/`、`desktop/`、`tests/`、`README.md` 与 `docs/releases/2.2.0.md`。 [版本记录](docs/releases/2.2.0.md)
 
 ## 2.1.0 · 2026-12-05
 
