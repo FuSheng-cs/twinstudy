@@ -4,6 +4,9 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 pub const TRAY_MENU_SHOW_ID: &str = "twinstudy_show";
 pub const TRAY_MENU_QUIT_ID: &str = "twinstudy_quit";
 pub const TRAY_ICON_SIZE: u32 = 32;
+pub const WINDOW_ICON_SIZE: u32 = 48;
+
+const EMBEDDED_ICO: &[u8] = include_bytes!("../assets/twinstudy.ico");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -97,8 +100,80 @@ fn poll_tray_click_event() -> Option<TrayCommand> {
     None
 }
 
-/// Generates an in-memory 32x32 RGBA icon matching TwinStudy Warm (`#2F6F5E` / `#FAF7F2` / `#D96B52`).
+/// Decodes a matching 32-bit BGRA DIB entry from the embedded TwinStudy brand `.ico`.
+fn decode_embedded_ico_rgba(size: u32) -> Option<Vec<u8>> {
+    if EMBEDDED_ICO.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([EMBEDDED_ICO[4], EMBEDDED_ICO[5]]) as usize;
+    for idx in 0..count {
+        let entry_off = 6 + idx * 16;
+        if entry_off + 16 > EMBEDDED_ICO.len() {
+            break;
+        }
+        let w = match EMBEDDED_ICO[entry_off] {
+            0 => 256_u32,
+            v => u32::from(v),
+        };
+        let h = match EMBEDDED_ICO[entry_off + 1] {
+            0 => 256_u32,
+            v => u32::from(v),
+        };
+        if w != size || h != size {
+            continue;
+        }
+        let data_len = u32::from_le_bytes(
+            EMBEDDED_ICO[entry_off + 8..entry_off + 12]
+                .try_into()
+                .ok()?,
+        ) as usize;
+        let data_off = u32::from_le_bytes(
+            EMBEDDED_ICO[entry_off + 12..entry_off + 16]
+                .try_into()
+                .ok()?,
+        ) as usize;
+        if data_off + data_len > EMBEDDED_ICO.len() || data_len < 40 {
+            continue;
+        }
+        let payload = &EMBEDDED_ICO[data_off..data_off + data_len];
+        // Skip PNG-compressed frames; decode uncompressed 32-bit DIB directly
+        if payload.starts_with(b"\x89PNG") {
+            continue;
+        }
+        let header_size = u32::from_le_bytes(payload[0..4].try_into().ok()?) as usize;
+        let bpp = u16::from_le_bytes(payload[14..16].try_into().ok()?);
+        let pixel_bytes = (size * size * 4) as usize;
+        if bpp != 32 || header_size + pixel_bytes > payload.len() {
+            continue;
+        }
+        let src = &payload[header_size..header_size + pixel_bytes];
+        let mut rgba = vec![0_u8; pixel_bytes];
+        let row_stride = (size * 4) as usize;
+        for y in 0..(size as usize) {
+            // DIB rows are bottom-up, BGRA order
+            let src_row = (size as usize - 1 - y) * row_stride;
+            let dst_row = y * row_stride;
+            for x in 0..(size as usize) {
+                let s = src_row + x * 4;
+                let d = dst_row + x * 4;
+                rgba[d] = src[s + 2];
+                rgba[d + 1] = src[s + 1];
+                rgba[d + 2] = src[s];
+                rgba[d + 3] = src[s + 3];
+            }
+        }
+        return Some(rgba);
+    }
+    None
+}
+
+/// Generates an RGBA icon matching TwinStudy Warm (`#FAF7F2` / `#2F6F5E` / `#D96B52` / `#C98A2C`).
+/// Prefers the exact multi-resolution embedded TwinStudy brand `.ico` frame for crisp consistency
+/// across File Explorer, Taskbar, Alt+Tab, and System Tray.
 pub fn generate_tray_rgba(size: u32) -> Vec<u8> {
+    if let Some(decoded) = decode_embedded_ico_rgba(size) {
+        return decoded;
+    }
     let mut rgba = vec![0_u8; (size * size * 4) as usize];
     let bg = [0x2F_u8, 0x6F_u8, 0x5E_u8]; // #2F6F5E pine green
     let fg = [0xFA_u8, 0xF7_u8, 0xF2_u8]; // #FAF7F2 warm cream

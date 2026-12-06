@@ -17,7 +17,7 @@
     - 在「我的 → 通知与显示」新增 **「计时到点震动提醒」** 开关（**默认关闭**），仅控制番茄钟自然归零与休息结束提醒震动（震感与界面轻触觉保持一致，关闭时通知静默不震动）；其余界面交互触觉反馈保持常开。
   - **新增 Windows 11 轻量化配套桌面端（`desktop/`）**：
     - 基于 Rust + `egui` + `egui_software_backend` + `winit` + `softbuffer` + `ureq` + `windows-sys` 构建单文件绿色可执行程序（~`9.3 MB`，运行内存 ~`32–55 MB`），聚焦 Todo 待办管理、番茄钟/自由计时、自动 5/15 分钟课间休息、低存在感悬浮迷你小窗（`332×92` 展开条与 `2.5s` 自动收缩 `172×76` 胶囊）、窗口置顶/40%–100% 透明度/位置锁定/80%–140% 缩放/系统托盘、6 套主题（默认双影暖绿）与 3 套字体风格（雅黑 UI / 现代等线 / 温润圆体），默认连接生产地址 `https://tiantaishiju.top/twinstudy` 并支持离线使用。
-    - 完成交互修复与视觉打磨：全局禁用静态标签选中与拖拽粘连防护、Win11 原生 DWM 圆角与主题细边、无斜杠 `0` 的 Bahnschrift 等宽对齐数字时钟、零额外内存占用的半粗体层级；修复展开计时卡片切入迷你小窗偶发高度未收缩问题（按钮区点击微抖动不再误触发 `StartDrag`、窗口尺寸同步持续校验真实 Win32 客户区并自愈、禁用 `WS_MAXIMIZEBOX` 与主线程托盘唤醒）。
+    - 完成交互修复与视觉打磨：全局禁用静态标签选中与拖拽粘连防护、Win11 原生 DWM 圆角与主题细边、无斜杠 `0` 的 Bahnschrift 等宽对齐数字时钟、零额外内存占用的半粗体层级；内嵌与 Android 端统一的多分辨率双叶星光 Windows PE `.ico` 图标与版本信息（覆盖资源管理器、桌面快捷方式、任务栏、Alt+Tab 与系统托盘）；修复展开计时卡片切入迷你小窗偶发高度未收缩问题（按钮区点击微抖动不再误触发 `StartDrag`、窗口尺寸同步持续校验真实 Win32 客户区并自愈、禁用 `WS_MAXIMIZEBOX` 与主线程托盘唤醒）。
   - **基线保持与全端版本同步**：完整保留暖色视觉体系、约定奖励券直接兑换、Q 弹灵动岛与 Android 16 实况通知、应用内 GitHub 检查更新及折叠式个人设置；同步统一 `server/config.py`、`pyproject.toml`、`android/app/build.gradle`（`versionCode = 10`、`versionName = "2.2.0"`）与 `desktop/Cargo.toml` 为 `2.2.0`，完成生产服务端升级与 GitHub Release `v2.2.0` 双端交付。
   - **涉及模块**：`server/`、`android/`、`desktop/`、`tests/`、`README.md` 与 `docs/releases/2.2.0.md`。 [版本记录](docs/releases/2.2.0.md)
 

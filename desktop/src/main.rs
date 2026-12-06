@@ -295,11 +295,14 @@ mod win32 {
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowLongPtrW, GetWindowRect, IsIconic, IsZoomed, SetForegroundWindow,
-        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-        HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WS_EX_LAYERED,
+        GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsIconic, IsZoomed,
+        LoadImageW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+        ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LWA_ALPHA, SM_CXICON,
+        SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_SETICON, WS_EX_LAYERED,
     };
 
     pub fn has_layered_style(hwnd_raw: isize) -> bool {
@@ -535,6 +538,48 @@ mod win32 {
         }
     }
 
+    /// Applies the embedded Win32 PE icon resource (`IDI_ICON = 1`) as both `ICON_BIG`
+    /// (Taskbar / Alt+Tab) and `ICON_SMALL` (title / caption), matching the `.exe` icon.
+    pub fn apply_embedded_window_icons(hwnd_raw: isize) {
+        if hwnd_raw == 0 {
+            return;
+        }
+        let hwnd = hwnd_raw as HWND;
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            if hinst.is_null() {
+                return;
+            }
+            let res_id = 1_usize as *const u16;
+            let big_w = GetSystemMetrics(SM_CXICON).max(32);
+            let big_h = GetSystemMetrics(SM_CYICON).max(32);
+            let sm_w = GetSystemMetrics(SM_CXSMICON).max(16);
+            let sm_h = GetSystemMetrics(SM_CYSMICON).max(16);
+            let big_icon = LoadImageW(
+                hinst,
+                res_id,
+                IMAGE_ICON,
+                big_w,
+                big_h,
+                LR_DEFAULTCOLOR | LR_SHARED,
+            );
+            if !big_icon.is_null() {
+                let _ = SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big_icon as isize);
+            }
+            let small_icon = LoadImageW(
+                hinst,
+                res_id,
+                IMAGE_ICON,
+                sm_w,
+                sm_h,
+                LR_DEFAULTCOLOR | LR_SHARED,
+            );
+            if !small_icon.is_null() {
+                let _ = SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small_icon as isize);
+            }
+        }
+    }
+
     pub fn hide_to_tray(hwnd_raw: isize) {
         if hwnd_raw == 0 {
             return;
@@ -571,6 +616,7 @@ mod win32 {
         None
     }
     pub fn show_and_focus(_hwnd_raw: isize) {}
+    pub fn apply_embedded_window_icons(_hwnd_raw: isize) {}
     pub fn hide_to_tray(_hwnd_raw: isize) {}
 }
 
@@ -682,11 +728,11 @@ fn build_typography_fonts(font_style: FontStyle) -> FontDefinitions {
 }
 
 fn build_viewport_icon() -> Option<egui::IconData> {
-    let rgba = tray::generate_tray_rgba(tray::TRAY_ICON_SIZE);
+    let rgba = tray::generate_tray_rgba(tray::WINDOW_ICON_SIZE);
     Some(egui::IconData {
         rgba,
-        width: tray::TRAY_ICON_SIZE,
-        height: tray::TRAY_ICON_SIZE,
+        width: tray::WINDOW_ICON_SIZE,
+        height: tray::WINDOW_ICON_SIZE,
     })
 }
 
@@ -2067,6 +2113,7 @@ impl ApplicationHandler<UserWakeEvent> for TwinStudyApp {
             };
 
             let init_border = settings.theme_id.palette().border;
+            win32::apply_embedded_window_icons(hwnd);
             win32::apply_layered_opacity(hwnd, settings.opacity);
             win32::apply_always_on_top(hwnd, settings.always_on_top);
             let ppp = egui_winit::pixels_per_point(&self.egui_ctx, &window);
