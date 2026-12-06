@@ -391,15 +391,15 @@ pub fn designer_slider_f32(
         ui.painter().circle_filled(
             Pos2::new(knob_x, cy),
             knob_r + 3.0,
-            palette.button_bg.gamma_multiply(0.14),
+            palette.accent_text().gamma_multiply(0.18),
         );
     }
     ui.painter()
-        .circle_filled(Pos2::new(knob_x, cy), knob_r, Color32::WHITE);
+        .circle_filled(Pos2::new(knob_x, cy), knob_r, palette.button_text);
     ui.painter().circle_stroke(
         Pos2::new(knob_x, cy),
         knob_r,
-        Stroke::new(1.8_f32, palette.button_bg),
+        Stroke::new(1.8_f32, palette.accent_text()),
     );
 
     resp
@@ -1059,12 +1059,12 @@ pub fn render_top_bar(
             22.0,
             VectorIcon::Gear,
             if settings_active {
-                palette.button_bg
+                palette.accent_text()
             } else {
                 muted_icon
             },
             palette.pill_bg,
-            settings_active.then_some(palette.button_bg.gamma_multiply(0.12)),
+            settings_active.then_some(palette.accent_text().gamma_multiply(0.14)),
             "设置与账户同步",
         );
         interactive_rects.push(gear_resp.rect);
@@ -1111,7 +1111,7 @@ pub fn render_top_bar(
             22.0,
             pin_icon,
             if state.settings.always_on_top {
-                palette.button_bg
+                palette.accent_text()
             } else {
                 muted_icon
             },
@@ -1119,7 +1119,7 @@ pub fn render_top_bar(
             state
                 .settings
                 .always_on_top
-                .then_some(palette.button_bg.gamma_multiply(0.13)),
+                .then_some(palette.accent_text().gamma_multiply(0.15)),
             if state.settings.always_on_top {
                 "取消置顶"
             } else {
@@ -1299,11 +1299,19 @@ pub fn render_app_contents(
             let wash_h = 104.0_f32.min(full_rect.height());
             let wash_rect = Rect::from_min_size(full_rect.min, Vec2::new(full_rect.width(), wash_h));
             if is_break_view {
-                let warm_top = Color32::from_rgb(
-                    palette.break_bg.r().saturating_sub(4),
-                    palette.break_bg.g().saturating_sub(9),
-                    palette.break_bg.b().saturating_sub(16),
-                );
+                let warm_top = if palette.is_dark() {
+                    Color32::from_rgb(
+                        palette.break_bg.r().saturating_add(12),
+                        palette.break_bg.g().saturating_add(9),
+                        palette.break_bg.b().saturating_add(5),
+                    )
+                } else {
+                    Color32::from_rgb(
+                        palette.break_bg.r().saturating_sub(4),
+                        palette.break_bg.g().saturating_sub(9),
+                        palette.break_bg.b().saturating_sub(16),
+                    )
+                };
                 paint_vertical_gradient(ui.painter(), wash_rect, warm_top, palette.break_bg);
             } else {
                 paint_vertical_gradient(
@@ -1385,8 +1393,11 @@ pub fn render_dialog_overlay_at(
         .fixed_pos(screen_rect.min)
         .show(ctx, |ui| {
             ui.allocate_rect(screen_rect, Sense::click());
-            ui.painter()
-                .rect_filled(screen_rect, CornerRadius::ZERO, Color32::from_black_alpha(78));
+            ui.painter().rect_filled(
+                screen_rect,
+                CornerRadius::ZERO,
+                Color32::from_black_alpha(if palette.is_dark() { 145 } else { 78 }),
+            );
         });
 
     let dialog_w = (screen_rect.width() - 28.0).clamp(184.0, 292.0);

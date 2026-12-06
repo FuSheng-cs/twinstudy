@@ -973,13 +973,17 @@ fn acceptance_theme_twin_warm_hexes_and_all_six_themes_contrast() {
     assert_eq!(color_to_hex(warm.amber), "#C98A2C");
 
     let all = ThemeId::all();
-    assert_eq!(all.len(), 6);
+    assert_eq!(all.len(), 8);
     assert!(all.contains(&ThemeId::TwinWarm));
     assert!(all.contains(&ThemeId::SkyBlue));
     assert!(all.contains(&ThemeId::SakuraPink));
     assert!(all.contains(&ThemeId::MintGreen));
     assert!(all.contains(&ThemeId::Lavender));
     assert!(all.contains(&ThemeId::Slate));
+    assert!(all.contains(&ThemeId::EditorialPaper));
+    assert!(all.contains(&ThemeId::InkNight));
+    assert!(ThemeId::InkNight.palette().is_dark());
+    assert!(!ThemeId::EditorialPaper.palette().is_dark());
 
     for &theme_id in all {
         let p = theme_id.palette();

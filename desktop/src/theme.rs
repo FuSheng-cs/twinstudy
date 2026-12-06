@@ -7,13 +7,15 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 6] = [
+    pub const ALL: [ThemeId; 8] = [
         ThemeId::TwinWarm,
         ThemeId::SkyBlue,
         ThemeId::SakuraPink,
         ThemeId::MintGreen,
         ThemeId::Lavender,
         ThemeId::Slate,
+        ThemeId::EditorialPaper,
+        ThemeId::InkNight,
     ];
 
     pub fn all() -> &'static [ThemeId] {
@@ -28,6 +30,21 @@ impl ThemeId {
             ThemeId::MintGreen => "薄荷绿",
             ThemeId::Lavender => "薰衣紫",
             ThemeId::Slate => "静谧灰",
+            ThemeId::EditorialPaper => "素纸书墨",
+            ThemeId::InkNight => "深夜墨韵",
+        }
+    }
+
+    pub fn mood_badge(self) -> &'static str {
+        match self {
+            ThemeId::TwinWarm => "双影暖绿",
+            ThemeId::SkyBlue => "晴空蓝",
+            ThemeId::SakuraPink => "樱花粉",
+            ThemeId::MintGreen => "薄荷绿",
+            ThemeId::Lavender => "薰衣紫",
+            ThemeId::Slate => "静谧灰",
+            ThemeId::EditorialPaper => "素纸书墨 · 书卷",
+            ThemeId::InkNight => "深夜墨韵 · 护眼暗色",
         }
     }
 
@@ -164,6 +181,48 @@ pub fn palette_for(id: ThemeId) -> ThemePalette {
             success: rgb(0x2F, 0x6F, 0x5E),
             pill_bg: rgb(0xEB, 0xED, 0xF0),
         },
+        ThemeId::EditorialPaper => ThemePalette {
+            id: ThemeId::EditorialPaper,
+            name: "素纸书墨",
+            canvas_bg: rgb(0xF4, 0xEF, 0xE6),           // #F4EFE6 archival cotton paper
+            header_gradient_top: rgb(0xEC, 0xE5, 0xD8), // #ECE5D8 letterpress top wash
+            card_bg: rgb(0xFB, 0xF9, 0xF4),             // #FBF9F4 gallery warm ivory
+            accent: rgb(0x32, 0x4B, 0x5C),              // #324B5C indigo-ink swatch
+            button_bg: rgb(0x2D, 0x48, 0x59),           // #2D4859 deep indigo sumi-ink
+            button_pressed_bg: rgb(0x21, 0x36, 0x43),
+            button_text: rgb(0xFB, 0xF9, 0xF4),         // #FBF9F4 warm ivory
+            coral: rgb(0xB8, 0x4A, 0x39),               // #B84A39 vermilion seal red
+            amber: rgb(0xAE, 0x76, 0x22),               // #AE7622 antique ochre
+            text_primary: rgb(0x1F, 0x1D, 0x1A),        // #1F1D1A sumi ink black
+            text_secondary: rgb(0x66, 0x60, 0x57),      // #666057 warm stone taupe
+            border: rgb(0xDD, 0xD4, 0xC4),              // #DDD4C4 paper-edge hairline
+            break_bg: rgb(0xF5, 0xEB, 0xD7),            // #F5EBD7 warm parchment break
+            break_accent: rgb(0xA6, 0x6D, 0x1B),        // #A66D1B gilded ochre
+            danger: rgb(0xB8, 0x4A, 0x39),
+            success: rgb(0x2D, 0x48, 0x59),
+            pill_bg: rgb(0xE9, 0xE2, 0xD4),             // #E9E2D4 soft linen pill
+        },
+        ThemeId::InkNight => ThemePalette {
+            id: ThemeId::InkNight,
+            name: "深夜墨韵",
+            canvas_bg: rgb(0x14, 0x18, 0x17),           // #141817 deep forest-obsidian
+            header_gradient_top: rgb(0x1C, 0x23, 0x20), // #1C2320 nocturnal mist wash
+            card_bg: rgb(0x1C, 0x21, 0x1F),             // #1C211F matte slate-ink card
+            accent: rgb(0x23, 0x30, 0x2C),              // #23302C dark obsidian-pine swatch
+            button_bg: rgb(0x2B, 0x70, 0x5C),           // #2B705C deep luminous pine
+            button_pressed_bg: rgb(0x22, 0x5B, 0x4A),
+            button_text: rgb(0xF6, 0xF4, 0xEE),         // #F6F4EE warm moonlight off-white
+            coral: rgb(0xE5, 0x84, 0x6D),               // #E5846D warm terracotta coral
+            amber: rgb(0xE5, 0xAC, 0x4F),               // #E5AC4F desk-lamp amber
+            text_primary: rgb(0xEC, 0xE8, 0xDF),        // #ECE8DF warm parchment ink
+            text_secondary: rgb(0x97, 0xA3, 0x9E),      // #97A39E calm sage stone
+            border: rgb(0x2E, 0x38, 0x34),              // #2E3834 whisper-fine charcoal edge
+            break_bg: rgb(0x1E, 0x1A, 0x14),            // #1E1A14 cozy candlelit sepia break
+            break_accent: rgb(0xE0, 0xA4, 0x46),        // #E0A446 warm lantern gold
+            danger: rgb(0xD9, 0x68, 0x57),
+            success: rgb(0x6E, 0xC4, 0xA7),             // #6EC4A7 luminous sage-jade text accent
+            pill_bg: rgb(0x25, 0x2C, 0x29),             // #252C29 graphite capsule
+        },
     }
 }
 
@@ -246,8 +305,11 @@ mod tests {
 
     #[test]
     fn all_themes_exist_and_meet_contrast_requirements() {
-        assert_eq!(ThemeId::all().len(), 6);
+        assert_eq!(ThemeId::all().len(), 8);
         assert_eq!(ThemeId::default(), ThemeId::TwinWarm);
+        assert!(ThemeId::InkNight.palette().is_dark());
+        assert!(!ThemeId::EditorialPaper.palette().is_dark());
+        assert!(!ThemeId::TwinWarm.palette().is_dark());
         for &id in ThemeId::all() {
             let p = id.palette();
             assert_eq!(p.id, id);
@@ -277,6 +339,18 @@ mod tests {
                 "primary text contrast too low on break_bg for {:?}",
                 id
             );
+            assert!(
+                contrast_ratio(p.accent_text(), p.card_bg) >= 4.5,
+                "accent text contrast too low on card for {:?}",
+                id
+            );
+            if p.is_dark() {
+                assert!(
+                    contrast_ratio(p.break_button_text(), p.break_accent) >= 4.5,
+                    "dark break button contrast too low for {:?}",
+                    id
+                );
+            }
         }
     }
 }

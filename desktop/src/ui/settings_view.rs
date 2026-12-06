@@ -4,9 +4,10 @@ use egui::{
 };
 
 use crate::models::{AppAction, DesktopState, FontStyle, ThemeId, ThemePalette};
+use crate::theme::relative_luminance;
 use crate::ui::{
-    animate_flag, bold_rich, compact_pill, designer_slider_f32, font_bold, font_regular,
-    paint_avatar_badge, paint_icon, primary_capsule_button, regular_rich,
+    animate_flag, bold_rich, compact_pill, designer_slider_f32, font_bold, font_clock,
+    font_regular, paint_avatar_badge, paint_icon, primary_capsule_button, regular_rich,
     render_drawer_drag_header, rounded_card_frame, secondary_capsule_button, semibold_label,
     VectorIcon,
 };
@@ -91,14 +92,14 @@ fn render_appearance_section(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
 
-            // Theme header: label on left, active theme name pill on right
+            // Theme header: label on left, active theme name + mood pill on right
             ui.horizontal(|ui| {
                 semibold_label(ui, "主题色调", 12.0, palette.text_primary);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     compact_pill(
                         ui,
-                        state.settings.theme_id.label(),
-                        10.5,
+                        state.settings.theme_id.mood_badge(),
+                        10.0,
                         false,
                         palette.pill_bg.gamma_multiply(0.85),
                         Stroke::NONE,
@@ -111,12 +112,12 @@ fn render_appearance_section(
 
             ui.add_space(8.0);
 
-            // Single clean horizontal row of 6 circular dual-tone swatches (Tomato Todo style)
+            // Single balanced row of 8 circular designer swatches (6 daytime + EditorialPaper + InkNight)
             let themes = ThemeId::all();
             let row_w = ui.available_width();
             let count = themes.len() as f32;
-            let cell_w = (row_w / count).max(34.0);
-            let row_h = 32.0;
+            let cell_w = (row_w / count).max(28.0);
+            let row_h = 30.0;
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -126,41 +127,44 @@ fn render_appearance_section(
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(cell_w, row_h), Sense::click());
                     let c = rect.center();
+                    let ring_color = p.accent_text();
 
                     if selected {
                         ui.painter().circle_stroke(
                             c,
-                            13.5,
-                            Stroke::new(1.8_f32, p.button_bg),
+                            12.4,
+                            Stroke::new(1.7_f32, ring_color),
                         );
                     } else if resp.hovered() {
                         ui.painter().circle_stroke(
                             c,
-                            13.0,
+                            12.0,
                             Stroke::new(1.2_f32, palette.border),
                         );
                     }
 
-                    // Soft circular swatch body + crisp subtle outline
-                    let dot_r = if selected { 10.2 } else { 10.8 };
+                    // Soft circular swatch body + crisp theme-aware outline
+                    let dot_r = if selected { 9.2 } else { 9.8 };
                     ui.painter().circle_filled(c, dot_r, p.accent);
-                    ui.painter().circle_stroke(
-                        c,
-                        dot_r,
-                        Stroke::new(1.0_f32, p.button_bg.gamma_multiply(0.35)),
-                    );
+                    let edge_col = if p.is_dark() {
+                        p.success.gamma_multiply(0.65)
+                    } else {
+                        p.button_bg.gamma_multiply(0.35)
+                    };
+                    ui.painter()
+                        .circle_stroke(c, dot_r, Stroke::new(1.0_f32, edge_col));
 
                     if selected {
-                        let check_rect = Rect::from_center_size(c, Vec2::splat(9.5));
-                        let check_col = if theme_id == ThemeId::TwinWarm {
-                            Color32::WHITE
+                        let check_rect = Rect::from_center_size(c, Vec2::splat(8.8));
+                        let check_col = if relative_luminance(p.accent) < 0.28 {
+                            Color32::from_rgb(0xFA, 0xF7, 0xF2)
                         } else {
                             p.button_bg
                         };
-                        paint_icon(ui.painter(), check_rect, VectorIcon::Check, check_col, 1.8);
+                        paint_icon(ui.painter(), check_rect, VectorIcon::Check, check_col, 1.75);
                     }
 
-                    if resp.on_hover_text(p.name).clicked() && !selected {
+                    if resp.on_hover_text(theme_id.mood_badge()).clicked() && !selected {
                         let mut next = state.settings.clone();
                         next.theme_id = theme_id;
                         state.settings = next.clone();
@@ -173,8 +177,17 @@ fn render_appearance_section(
             paint_subtle_divider(ui, palette);
             ui.add_space(10.0);
 
-            // Font style segmented selector
-            semibold_label(ui, "字体风格", 12.0, palette.text_primary);
+            // Font style segmented selector (4 curated typography families)
+            ui.horizontal(|ui| {
+                semibold_label(ui, "字体风格", 12.0, palette.text_primary);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(regular_rich(
+                        state.settings.font_style.specimen_caption(),
+                        10.0,
+                        palette.text_secondary,
+                    ));
+                });
+            });
             ui.add_space(6.0);
             Frame::NONE
                 .fill(palette.pill_bg.gamma_multiply(0.85))
@@ -185,7 +198,7 @@ fn render_appearance_section(
                     let gap = 3.0;
                     let total_w = ui.available_width();
                     let pill_w = ((total_w - gap * (styles.len() as f32 - 1.0)) / styles.len() as f32)
-                        .max(60.0);
+                        .max(48.0);
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
@@ -218,7 +231,7 @@ fn render_appearance_section(
                                 font_style.label(),
                                 if selected { font_bold(11.0) } else { font_regular(11.0) },
                                 if selected {
-                                    palette.button_bg
+                                    palette.accent_text()
                                 } else {
                                     palette.text_secondary
                                 },
@@ -230,6 +243,30 @@ fn render_appearance_section(
                                 actions.push(AppAction::UpdateSettings(next));
                             }
                         }
+                    });
+                });
+
+            // Live typography + surface specimen bar so every theme/font choice previews immediately
+            ui.add_space(7.0);
+            Frame::NONE
+                .fill(palette.canvas_bg)
+                .stroke(Stroke::new(0.8_f32, palette.border))
+                .corner_radius(CornerRadius::same(9))
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(
+                            egui::RichText::new("25:00")
+                                .font(font_clock(14.5))
+                                .color(palette.accent_text()),
+                        );
+                        ui.label(regular_rich(
+                            "专注当下 · 双影共学",
+                            11.5,
+                            palette.text_primary,
+                        ));
                     });
                 });
         });
@@ -482,8 +519,11 @@ fn setting_toggle_row(
                 .rect_filled(rect, CornerRadius::same(10), track_color);
             let knob_x = rect.left() + 9.5 + t * (rect.width() - 19.0);
             let knob_r = if resp.hovered() { 7.5 } else { 7.0 };
-            ui.painter()
-                .circle_filled(Pos2::new(knob_x, rect.center().y), knob_r, Color32::WHITE);
+            ui.painter().circle_filled(
+                Pos2::new(knob_x, rect.center().y),
+                knob_r,
+                palette.button_text,
+            );
             if resp.clicked() {
                 *value = !*value;
                 toggled = true;
@@ -629,7 +669,7 @@ pub fn render_auth_panel(
                                     label,
                                     if selected { font_bold(11.5) } else { font_regular(11.5) },
                                     if selected {
-                                        palette.button_bg
+                                        palette.accent_text()
                                     } else {
                                         palette.text_secondary
                                     },

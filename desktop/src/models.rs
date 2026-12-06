@@ -15,6 +15,8 @@ pub enum ThemeId {
     MintGreen,
     Lavender,
     Slate,
+    EditorialPaper,
+    InkNight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +42,35 @@ pub struct ThemePalette {
     pub pill_bg: Color32,
 }
 
+impl ThemePalette {
+    /// Returns `true` for nocturnal / dark surface palettes (e.g. `InkNight`).
+    pub fn is_dark(&self) -> bool {
+        let luma = 0.2126 * f32::from(self.canvas_bg.r())
+            + 0.7152 * f32::from(self.canvas_bg.g())
+            + 0.0722 * f32::from(self.canvas_bg.b());
+        luma < 110.0
+    }
+
+    /// Accent color tuned for legibility on `card_bg` / `canvas_bg`
+    /// (luminous jade in dark mode, primary `button_bg` in light themes).
+    pub fn accent_text(&self) -> Color32 {
+        if self.is_dark() {
+            self.success
+        } else {
+            self.button_bg
+        }
+    }
+
+    /// High-contrast text color placed on top of `break_accent` filled buttons.
+    pub fn break_button_text(&self) -> Color32 {
+        if self.is_dark() {
+            self.break_bg
+        } else {
+            self.button_text
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum FontStyle {
@@ -47,16 +78,32 @@ pub enum FontStyle {
     YaHei,
     DengXian,
     Rounded,
+    EditorialSerif,
 }
 
 impl FontStyle {
-    pub const ALL: [FontStyle; 3] = [FontStyle::YaHei, FontStyle::DengXian, FontStyle::Rounded];
+    pub const ALL: [FontStyle; 4] = [
+        FontStyle::YaHei,
+        FontStyle::DengXian,
+        FontStyle::Rounded,
+        FontStyle::EditorialSerif,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            FontStyle::YaHei => "雅黑 UI",
-            FontStyle::DengXian => "现代等线",
-            FontStyle::Rounded => "温润圆体",
+            FontStyle::YaHei => "雅黑",
+            FontStyle::DengXian => "等线",
+            FontStyle::Rounded => "圆体",
+            FontStyle::EditorialSerif => "书韵宋",
+        }
+    }
+
+    pub fn specimen_caption(self) -> &'static str {
+        match self {
+            FontStyle::YaHei => "清晰现代 · 微软雅黑",
+            FontStyle::DengXian => "轻盈克制 · 现代等线",
+            FontStyle::Rounded => "柔和亲切 · 温润幼圆",
+            FontStyle::EditorialSerif => "书卷气质 · 华文中宋 + 细体时钟",
         }
     }
 }

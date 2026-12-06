@@ -225,7 +225,7 @@ fn render_focus_expanded(
                 let active_color = if is_paused {
                     palette.amber
                 } else {
-                    palette.button_bg
+                    palette.accent_text()
                 };
 
                 paint_progress_ring(
@@ -250,12 +250,13 @@ fn render_focus_expanded(
                 inner_ui.add_space(20.0);
 
                 // Compact auto-sized status pill (never stretches!)
+                let accent = palette.accent_text();
                 let (pill_bg, pill_fg, status_text) = if is_paused {
-                    (palette.amber.gamma_multiply(0.15), palette.amber, "已暂停")
+                    (palette.amber.gamma_multiply(0.16), palette.amber, "已暂停")
                 } else {
                     (
-                        palette.button_bg.gamma_multiply(0.12),
-                        palette.button_bg,
+                        accent.gamma_multiply(if palette.is_dark() { 0.16 } else { 0.12 }),
+                        accent,
                         "专注中",
                     )
                 };
@@ -413,7 +414,7 @@ fn render_focus_mini(
             let bar_color = if is_paused {
                 palette.amber
             } else {
-                palette.button_bg
+                palette.accent_text()
             };
             ui.painter()
                 .rect_filled(fill_rect, CornerRadius::same(2), bar_color);
@@ -576,7 +577,7 @@ fn render_focus_mini(
                 26.0,
                 pin_icon,
                 if state.settings.always_on_top {
-                    palette.button_bg
+                    palette.accent_text()
                 } else {
                     palette.text_secondary
                 },
@@ -584,7 +585,7 @@ fn render_focus_mini(
                 state
                     .settings
                     .always_on_top
-                    .then_some(palette.button_bg.gamma_multiply(0.13)),
+                    .then_some(palette.accent_text().gamma_multiply(0.15)),
                 if state.settings.always_on_top {
                     "取消置顶"
                 } else {
@@ -701,7 +702,11 @@ fn render_break_expanded(
                 ui.painter().circle_filled(
                     center,
                     radius - stroke_w * 0.5 - 3.0,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 110),
+                    if palette.is_dark() {
+                        palette.card_bg.gamma_multiply(0.78)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                    },
                 );
 
                 paint_progress_ring(
@@ -752,7 +757,7 @@ fn render_break_expanded(
                     btn_rect.center(),
                     "跳过休息",
                     13.0,
-                    palette.button_text,
+                    palette.break_button_text(),
                 );
                 if btn_resp.clicked() {
                     actions.push(AppAction::SkipBreak);
@@ -829,7 +834,7 @@ fn render_break_compact(
             Align2::CENTER_CENTER,
             "跳过休息",
             font_bold(11.5),
-            palette.button_text,
+            palette.break_button_text(),
         );
         if skip_resp.clicked() {
             actions.push(AppAction::SkipBreak);
@@ -961,7 +966,7 @@ fn render_focus_top_bar(
                 22.0,
                 VectorIcon::Gear,
                 if settings_active {
-                    palette.button_bg
+                    palette.accent_text()
                 } else {
                     muted_icon
                 },
@@ -1049,7 +1054,7 @@ fn render_focus_top_bar(
             22.0,
             pin_icon,
             if state.settings.always_on_top {
-                palette.button_bg
+                palette.accent_text()
             } else {
                 muted_icon
             },
@@ -1057,7 +1062,7 @@ fn render_focus_top_bar(
             state
                 .settings
                 .always_on_top
-                .then_some(palette.button_bg.gamma_multiply(0.13)),
+                .then_some(palette.accent_text().gamma_multiply(0.15)),
             if state.settings.always_on_top {
                 "取消置顶"
             } else {

@@ -126,14 +126,15 @@ fn render_todo_list_panel(
         }
 
         if state.settings.pomodoro_cycle_count > 0 {
+            let accent = palette.accent_text();
             compact_pill(
                 ui,
                 &format!("今日 {}/4 轮", state.settings.pomodoro_cycle_count),
                 10.0,
                 false,
-                palette.button_bg.gamma_multiply(0.11),
+                accent.gamma_multiply(if palette.is_dark() { 0.16 } else { 0.11 }),
                 Stroke::NONE,
-                palette.button_bg,
+                accent,
                 7.0,
                 2.0,
             );
@@ -167,14 +168,14 @@ fn render_todo_list_panel(
                 27.0,
                 VectorIcon::Search,
                 if state.search_open {
-                    palette.button_bg
+                    palette.accent_text()
                 } else {
                     palette.text_secondary
                 },
                 palette.pill_bg,
                 state
                     .search_open
-                    .then_some(palette.button_bg.gamma_multiply(0.12)),
+                    .then_some(palette.accent_text().gamma_multiply(0.15)),
                 "搜索待办",
             )
             .clicked()
@@ -446,17 +447,18 @@ fn render_todo_row(
         ui.id().with(("todo_start", &todo.id)),
         Sense::click(),
     );
+    let accent = palette.accent_text();
     let start_fill = if start_resp.is_pointer_button_down_on() {
         palette.button_pressed_bg
     } else if start_resp.hovered() || hover_t > 0.5 {
         palette.button_bg
     } else {
-        palette.button_bg.gamma_multiply(0.11)
+        accent.gamma_multiply(if palette.is_dark() { 0.16 } else { 0.11 })
     };
     let start_fg = if start_resp.hovered() || hover_t > 0.5 {
         palette.button_text
     } else {
-        palette.button_bg
+        accent
     };
     ui.painter()
         .rect_filled(start_rect, CornerRadius::same(12), start_fill);
@@ -906,6 +908,7 @@ fn render_add_edit_todo_panel(
                             } else {
                                 format!("{} 分钟", state.editing_todo.target_minutes)
                             };
+                            let accent = palette.accent_text();
                             compact_pill(
                                 ui,
                                 &bubble_text,
@@ -914,13 +917,13 @@ fn render_add_edit_todo_panel(
                                 if is_free {
                                     palette.pill_bg
                                 } else {
-                                    palette.button_bg.gamma_multiply(0.13)
+                                    accent.gamma_multiply(if palette.is_dark() { 0.17 } else { 0.13 })
                                 },
                                 Stroke::NONE,
                                 if is_free {
                                     palette.text_secondary
                                 } else {
-                                    palette.button_bg
+                                    accent
                                 },
                                 8.0,
                                 1.5,
@@ -1074,7 +1077,7 @@ fn segmented_pill(
         label,
         if selected { font_bold(11.0) } else { font_regular(11.0) },
         if selected {
-            palette.button_bg
+            palette.accent_text()
         } else {
             palette.text_secondary
         },

@@ -290,7 +290,8 @@ mod win32 {
     use egui::Color32;
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -352,19 +353,26 @@ mod win32 {
     }
 
     /// Applies authentic Windows 11 DWM hardware-antialiased rounded corners,
-    /// subtle native elevation shadow, and a theme-matched 1px hairline border.
+    /// subtle native elevation shadow, dark/light immersive mode, and a theme-matched 1px hairline border.
     /// Deliberately avoids `SetWindowRgn` which disables DWM shadows and produces
     /// jagged 1-bit clipped edges.
-    pub fn apply_win11_chrome(hwnd_raw: isize, border_color: Color32) {
+    pub fn apply_win11_chrome(hwnd_raw: isize, border_color: Color32, is_dark: bool) {
         if hwnd_raw == 0 {
             return;
         }
         let hwnd = hwnd_raw as HWND;
         let pref: i32 = DWMWCP_ROUND;
+        let dark_val: i32 = if is_dark { 1 } else { 0 };
         let colorref: u32 = u32::from(border_color.r())
             | (u32::from(border_color.g()) << 8)
             | (u32::from(border_color.b()) << 16);
         unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&dark_val as *const i32).cast::<c_void>(),
+                size_of::<i32>() as u32,
+            );
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
@@ -607,7 +615,7 @@ mod win32 {
     pub fn restore_normal(_hwnd_raw: isize) {}
     pub fn apply_layered_opacity(_hwnd_raw: isize, _opacity: f32) {}
     pub fn apply_always_on_top(_hwnd_raw: isize, _always_on_top: bool) {}
-    pub fn apply_win11_chrome(_hwnd_raw: isize, _border_color: Color32) {}
+    pub fn apply_win11_chrome(_hwnd_raw: isize, _border_color: Color32, _is_dark: bool) {}
     pub fn apply_size_with_workarea_clamp(
         _hwnd_raw: isize,
         _target_phys_w: i32,
@@ -640,42 +648,99 @@ fn build_typography_fonts(font_style: FontStyle) -> FontDefinitions {
     let mut bold_list: Vec<String> = Vec::new();
     let mut clock_list: Vec<String> = Vec::new();
 
-    // 1. Clean Windows 11 Fluent Latin UI fonts (~950 KB each)
+    // 1. Curated Latin UI fonts matching the selected typography family:
+    //    - EditorialSerif: Georgia (screen-optimized editorial serif) + Georgia Bold
+    //    - Sans/Rounded presets: Segoe UI (crisp Win11 Fluent) + Segoe UI Bold
     let latin_tweak = FontTweak {
-        scale: 1.0,
+        scale: if font_style == FontStyle::EditorialSerif {
+            0.98
+        } else {
+            1.0
+        },
         y_offset_factor: 0.0,
         ..Default::default()
     };
-    if let Some(segoe) = load_font_file(r"C:\Windows\Fonts\segoeui.ttf", 0, &latin_tweak) {
-        fonts.font_data.insert("segoe_reg".to_owned(), segoe);
-        reg_list.push("segoe_reg".to_owned());
-    }
-    if let Some(segoe_bold) = load_font_file(r"C:\Windows\Fonts\segoeuib.ttf", 0, &latin_tweak) {
-        fonts.font_data.insert("segoe_bold".to_owned(), segoe_bold);
-        bold_list.push("segoe_bold".to_owned());
-    }
-
-    // 2. Clean geometric sans-serif numerals for Pomodoro / Break timers (zero dotted `0`)
-    let clock_tweak = FontTweak {
-        scale: 1.02,
-        y_offset_factor: 0.02,
-        ..Default::default()
+    let (latin_reg_candidates, latin_bold_candidates): (&[&str], &[&str]) = match font_style {
+        FontStyle::EditorialSerif => (
+            &[r"C:\Windows\Fonts\georgia.ttf", r"C:\Windows\Fonts\segoeui.ttf"],
+            &[r"C:\Windows\Fonts\georgiab.ttf", r"C:\Windows\Fonts\segoeuib.ttf"],
+        ),
+        _ => (
+            &[r"C:\Windows\Fonts\segoeui.ttf"],
+            &[r"C:\Windows\Fonts\segoeuib.ttf"],
+        ),
     };
-    if let Some(bahn) = load_font_file(r"C:\Windows\Fonts\bahnschrift.ttf", 0, &clock_tweak) {
-        fonts.font_data.insert("clock_num".to_owned(), bahn);
-        clock_list.push("clock_num".to_owned());
-    } else if fonts.font_data.contains_key("segoe_bold") {
-        clock_list.push("segoe_bold".to_owned());
-    } else if fonts.font_data.contains_key("segoe_reg") {
-        clock_list.push("segoe_reg".to_owned());
+    for &path in latin_reg_candidates {
+        if let Some(fd) = load_font_file(path, 0, &latin_tweak) {
+            fonts.font_data.insert("latin_reg".to_owned(), fd);
+            reg_list.push("latin_reg".to_owned());
+            break;
+        }
+    }
+    for &path in latin_bold_candidates {
+        if let Some(fd) = load_font_file(path, 0, &latin_tweak) {
+            fonts.font_data.insert("latin_bold".to_owned(), fd);
+            bold_list.push("latin_bold".to_owned());
+            break;
+        }
     }
 
-    // 3. Single lightweight CJK UI font per preset (calibrated to Segoe UI baseline).
+    // 2. Clean lining numerals for Pomodoro / Break timers (zero dotted `0`, zero oldstyle jump):
+    //    - EditorialSerif: Segoe UI Semilight for whisper-thin Swiss-watch elegance
+    //    - Sans/Rounded presets: Bahnschrift for crisp architectural tabular digits
+    let (clock_tweak, clock_candidates): (FontTweak, &[&str]) = match font_style {
+        FontStyle::EditorialSerif => (
+            FontTweak {
+                scale: 1.04,
+                y_offset_factor: -0.02,
+                ..Default::default()
+            },
+            &[
+                r"C:\Windows\Fonts\segoeuisl.ttf",
+                r"C:\Windows\Fonts\bahnschrift.ttf",
+            ],
+        ),
+        _ => (
+            FontTweak {
+                scale: 1.02,
+                y_offset_factor: 0.02,
+                ..Default::default()
+            },
+            &[
+                r"C:\Windows\Fonts\bahnschrift.ttf",
+                r"C:\Windows\Fonts\segoeuisl.ttf",
+            ],
+        ),
+    };
+    for &path in clock_candidates {
+        if let Some(fd) = load_font_file(path, 0, &clock_tweak) {
+            fonts.font_data.insert("clock_num".to_owned(), fd);
+            clock_list.push("clock_num".to_owned());
+            break;
+        }
+    }
+    if clock_list.is_empty() {
+        if fonts.font_data.contains_key("latin_bold") {
+            clock_list.push("latin_bold".to_owned());
+        } else if fonts.font_data.contains_key("latin_reg") {
+            clock_list.push("latin_reg".to_owned());
+        }
+    }
+
+    // 3. Single lightweight CJK UI font per preset (calibrated to Latin baseline).
     // Avoiding a second 17 MB CJK bold file saves ~35 MB RAM; CJK headings use
-    // crisp subpixel semibold reinforcement while Latin/digits use real Segoe UI Bold.
+    // crisp subpixel semibold reinforcement while Latin/digits use real Bold.
     let cjk_tweak = FontTweak {
-        scale: 1.0,
-        y_offset_factor: -0.02,
+        scale: if font_style == FontStyle::EditorialSerif {
+            1.02
+        } else {
+            1.0
+        },
+        y_offset_factor: if font_style == FontStyle::EditorialSerif {
+            -0.01
+        } else {
+            -0.02
+        },
         ..Default::default()
     };
     let reg_candidates: &[(&str, u32)] = match font_style {
@@ -694,6 +759,13 @@ fn build_typography_fonts(font_style: FontStyle) -> FontDefinitions {
             (r"C:\Windows\Fonts\SIMYOU.TTF", 0),
             (r"C:\Windows\Fonts\msyh.ttc", 1),
             (r"C:\Windows\Fonts\simhei.ttf", 0),
+        ],
+        FontStyle::EditorialSerif => &[
+            (r"C:\Windows\Fonts\STZHONGS.TTF", 0), // 华文中宋 (refined medium Songti)
+            (r"C:\Windows\Fonts\STSONG.TTF", 0),
+            (r"C:\Windows\Fonts\NotoSerifSC-VF.ttf", 0),
+            (r"C:\Windows\Fonts\simsun.ttc", 0),
+            (r"C:\Windows\Fonts\msyh.ttc", 1),
         ],
     };
 
@@ -754,37 +826,46 @@ fn set_visuals_for_theme(ctx: &egui::Context, settings: &LocalSettings) {
         style.spacing.scroll = egui::style::ScrollStyle::floating();
         style.spacing.tooltip_width = 220.0;
 
-        let mut visuals = egui::Visuals::light();
+        let is_dark = p.is_dark();
+        let mut visuals = if is_dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
         visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         visuals.panel_fill = p.canvas_bg;
         visuals.window_fill = p.card_bg;
         visuals.window_stroke = egui::Stroke::new(1.0_f32, p.border);
         visuals.window_corner_radius = egui::CornerRadius::same(10);
         visuals.window_shadow = egui::Shadow {
-            offset: [0, 3],
-            blur: 10,
+            offset: [0, 4],
+            blur: if is_dark { 14 } else { 10 },
             spread: 0,
-            color: Color32::from_black_alpha(26),
+            color: Color32::from_black_alpha(if is_dark { 96 } else { 26 }),
         };
         visuals.popup_shadow = visuals.window_shadow;
         visuals.extreme_bg_color = p.canvas_bg;
         visuals.faint_bg_color = p.pill_bg;
         visuals.override_text_color = Some(p.text_primary);
-        visuals.selection.bg_fill = p.button_bg.gamma_multiply(0.22);
-        visuals.selection.stroke = egui::Stroke::new(1.0_f32, p.button_bg);
+        visuals.selection.bg_fill = p.accent_text().gamma_multiply(if is_dark { 0.30 } else { 0.22 });
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, p.accent_text());
         visuals.widgets.noninteractive.bg_fill = p.card_bg;
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
         visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, p.text_primary);
         visuals.widgets.inactive.bg_fill = p.pill_bg;
         visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
         visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, p.text_primary);
-        visuals.widgets.hovered.bg_fill = p.pill_bg.gamma_multiply(0.92);
+        visuals.widgets.hovered.bg_fill = if is_dark {
+            p.border
+        } else {
+            p.pill_bg.gamma_multiply(0.92)
+        };
         visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
         visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, p.text_primary);
         visuals.widgets.active.bg_fill = p.button_bg;
         visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
         visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, p.button_text);
-        visuals.text_cursor.stroke = egui::Stroke::new(1.5_f32, p.button_bg);
+        visuals.text_cursor.stroke = egui::Stroke::new(1.5_f32, p.accent_text());
         style.visuals = visuals;
     });
 }
@@ -1783,8 +1864,9 @@ impl TwinStudyApp {
             needs_redraw = true;
         }
 
+        let is_dark_theme = settings.theme_id.palette().is_dark();
         if hwnd != 0 && border_color != host.last_border_color {
-            win32::apply_win11_chrome(hwnd, border_color);
+            win32::apply_win11_chrome(hwnd, border_color, is_dark_theme);
             host.last_border_color = border_color;
         }
 
@@ -1847,7 +1929,7 @@ impl TwinStudyApp {
                             target_phys_h as u32,
                         ));
                 }
-                win32::apply_win11_chrome(hwnd, border_color);
+                win32::apply_win11_chrome(hwnd, border_color, is_dark_theme);
             } else {
                 let _ = host
                     .window
@@ -2112,7 +2194,8 @@ impl ApplicationHandler<UserWakeEvent> for TwinStudyApp {
                 (s, req, target)
             };
 
-            let init_border = settings.theme_id.palette().border;
+            let init_palette = settings.theme_id.palette();
+            let init_border = init_palette.border;
             win32::apply_embedded_window_icons(hwnd);
             win32::apply_layered_opacity(hwnd, settings.opacity);
             win32::apply_always_on_top(hwnd, settings.always_on_top);
@@ -2120,7 +2203,7 @@ impl ApplicationHandler<UserWakeEvent> for TwinStudyApp {
             let phys_w = (target_logical.x * ppp).round().max(1.0) as i32;
             let phys_h = (target_logical.y * ppp).round().max(1.0) as i32;
             let _ = win32::apply_size_with_workarea_clamp(hwnd, phys_w, phys_h);
-            win32::apply_win11_chrome(hwnd, init_border);
+            win32::apply_win11_chrome(hwnd, init_border, init_palette.is_dark());
 
             let surface = match softbuffer::Surface::new(&self.softbuffer_context, Arc::clone(&window)) {
                 Ok(s) => s,

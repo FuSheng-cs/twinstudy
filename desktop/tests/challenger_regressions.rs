@@ -751,19 +751,19 @@ fn probe_settings_font_style_switch_and_draggable_header() {
         );
     }
 
-    // Click across the FontStyle segmented row (around y=145..190)
+    // Click across the 4-pill FontStyle segmented row (including 书韵宋 EditorialSerif)
     let mut font_actions = Vec::new();
-    for y in (140..=196).step_by(8) {
-        for x in [166.0_f32, 260.0_f32] {
+    for y in (140..=216).step_by(8) {
+        for x in [130.0_f32, 200.0_f32, 268.0_f32] {
             font_actions.extend(click_at(&ctx, &mut state, screen_size, Pos2::new(x, y as f32)));
         }
     }
     assert!(
-        state.settings.font_style != twinstudy_desktop::models::FontStyle::YaHei
+        state.settings.font_style == twinstudy_desktop::models::FontStyle::EditorialSerif
             || font_actions
                 .iter()
                 .any(|a| matches!(a, AppAction::UpdateSettings(_))),
-        "Settings font style switcher should respond to clicks: {font_actions:?}"
+        "Settings font style switcher (incl. EditorialSerif) should respond to clicks: {font_actions:?}"
     );
 
     // Drag across settings header (y=18) and confirm ViewportCommand::StartDrag is emitted
