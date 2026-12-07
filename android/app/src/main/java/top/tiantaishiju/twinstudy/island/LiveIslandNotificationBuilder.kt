@@ -116,7 +116,7 @@ object LiveIslandNotificationBuilder {
                 }
                 runCatching {
                     setProgressTrackerIcon(
-                        Icon.createWithResource(context, R.drawable.ic_notification_leaf)
+                        Icon.createWithResource(context, R.drawable.ic_notification_deskmate)
                     )
                 }
             }
@@ -137,7 +137,7 @@ object LiveIslandNotificationBuilder {
             }
 
             val builder = Notification.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_notification_leaf)
+                .setSmallIcon(R.drawable.ic_notification_deskmate)
                 .setContentTitle(IslandFormatter.notificationTitle(payload))
                 .setContentText(IslandFormatter.contentText(payload))
                 .setSubText(IslandFormatter.subText(payload))
@@ -169,7 +169,7 @@ object LiveIslandNotificationBuilder {
             if (payload.isPreview) {
                 builder.addAction(
                     Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_notification_leaf),
+                        Icon.createWithResource(context, R.drawable.ic_notification_deskmate),
                         "结束预览",
                         finishOrStopIntent
                     ).build()
@@ -177,7 +177,7 @@ object LiveIslandNotificationBuilder {
             } else if (payload.isBreak) {
                 builder.addAction(
                     Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_notification_leaf),
+                        Icon.createWithResource(context, R.drawable.ic_notification_deskmate),
                         "跳过休息",
                         finishOrStopIntent
                     ).build()
@@ -186,14 +186,14 @@ object LiveIslandNotificationBuilder {
                 val toggleLabel = if (payload.isRunning) "暂停" else "继续"
                 builder.addAction(
                     Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_notification_leaf),
+                        Icon.createWithResource(context, R.drawable.ic_notification_deskmate),
                         toggleLabel,
                         togglePauseIntent
                     ).build()
                 )
                 builder.addAction(
                     Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_notification_leaf),
+                        Icon.createWithResource(context, R.drawable.ic_notification_deskmate),
                         "完成结算",
                         finishOrStopIntent
                     ).build()
@@ -241,7 +241,7 @@ object LiveIslandNotificationBuilder {
         }
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_notification_leaf)
+            .setSmallIcon(R.drawable.ic_notification_deskmate)
             .setContentTitle(IslandFormatter.notificationTitle(payload))
             .setContentText(IslandFormatter.contentText(payload))
             .setSubText(IslandFormatter.subText(payload))
@@ -270,25 +270,25 @@ object LiveIslandNotificationBuilder {
 
         if (payload.isPreview) {
             builder.addAction(
-                R.drawable.ic_notification_leaf,
+                R.drawable.ic_notification_deskmate,
                 "结束预览",
                 finishOrStopIntent
             )
         } else if (payload.isBreak) {
             builder.addAction(
-                R.drawable.ic_notification_leaf,
+                R.drawable.ic_notification_deskmate,
                 "跳过休息",
                 finishOrStopIntent
             )
         } else {
             val toggleLabel = if (payload.isRunning) "暂停" else "继续"
             builder.addAction(
-                R.drawable.ic_notification_leaf,
+                R.drawable.ic_notification_deskmate,
                 toggleLabel,
                 togglePauseIntent
             )
             builder.addAction(
-                R.drawable.ic_notification_leaf,
+                R.drawable.ic_notification_deskmate,
                 "完成结算",
                 finishOrStopIntent
             )
@@ -329,8 +329,8 @@ object LiveIslandNotificationBuilder {
             putInt("notification.superx.keepDuration", 0)
         }
         return NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_notification_leaf)
-            .setContentTitle("双影共学")
+            .setSmallIcon(R.drawable.ic_notification_deskmate)
+            .setContentTitle("同桌")
             .setContentText("专注已结束")
             .setAutoCancel(true)
             .setSilent(true)
@@ -347,7 +347,7 @@ object LiveIslandNotificationBuilder {
     ): Bundle {
         val scene = BuildConfig.VIVO_ATOMIC_SCENE
         if (scene.isBlank()) return Bundle()
-        val icon = Icon.createWithResource(context, R.drawable.ic_notification_leaf)
+        val icon = Icon.createWithResource(context, R.drawable.ic_notification_deskmate)
         val status = when {
             payload.isBreak -> if (payload.isLongBreak) "深度长休" else "课间休息"
             payload.isPaused -> "已暂停"

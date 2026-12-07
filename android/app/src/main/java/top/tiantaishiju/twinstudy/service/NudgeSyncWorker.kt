@@ -75,7 +75,7 @@ class NudgeSyncWorker(
 
         val senderLabel = nudge.senderName.ifBlank { "伴侣" }
         val notification = NotificationCompat.Builder(applicationContext, FocusTimerService.CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_notification_leaf)
+            .setSmallIcon(R.drawable.ic_notification_deskmate)
             .setContentTitle("${nudge.senderAvatar} $senderLabel 轻拍了你")
             .setContentText(nudge.message)
             .setAutoCancel(true)

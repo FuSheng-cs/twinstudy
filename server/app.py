@@ -76,7 +76,7 @@ async def lifespan(app):
 
 
 def create_app():
-    app = FastAPI(title="双影共学", version=config.VERSION, lifespan=lifespan,
+    app = FastAPI(title="同桌 Deskmate", version=config.VERSION, lifespan=lifespan,
                   default_response_class=JSON, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.login_limiter = auth.LoginLimiter()
     app.add_middleware(RequestLimits)

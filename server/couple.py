@@ -130,7 +130,7 @@ def overview(conn: Conn, me: Me, date: str | None = None):
     if other:
         theirs = stats(conn, other, day, tasks["partner_tasks"] + tasks["shared_tasks"], "partner_completed", now)
         combined = mine["today_focus_minutes"] + theirs["today_focus_minutes"]
-        card = {"date": day.isoformat(), "headline": "双影共学日报", "my_minutes": mine["today_focus_minutes"],
+        card = {"date": day.isoformat(), "headline": "同桌共学日报", "my_minutes": mine["today_focus_minutes"],
                 "partner_minutes": theirs["today_focus_minutes"], "combined_minutes": combined,
                 "my_tasks_done": mine["today_tasks_done"], "partner_tasks_done": theirs["today_tasks_done"],
                 "highlight_text": f"今天一起专注了 {combined} 分钟"}

@@ -812,7 +812,7 @@ fun ProfileSettingsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "双影共学 · v${BuildConfig.VERSION_NAME}",
+                        text = "同桌 Deskmate · v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = TwinColors.InkTertiary
                     )

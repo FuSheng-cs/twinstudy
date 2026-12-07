@@ -1,5 +1,13 @@
 # 变更记录
 
+## 待发布
+
+- **品牌升级为「同桌 Deskmate」、重绘书桌几何 Logo 与商业化 README**：
+  - **统一对外品牌名**：将用户可见产品名从「双影共学 · TwinStudy」升级为 **「同桌 Deskmate」**（口号：「隔着屏幕，也做彼此的同桌。」），保留 Android 包名、仓库名、本地数据目录与服务端路径 `/twinstudy`，确保老版本可直接覆盖升级且无损保留数据。
+  - **全新极简几何书桌 Logo**：由单一几何源（`tools/brand/generate_brand_assets.py`）统一输出 `docs/brand/`（SVG 图标/图形标、512px PNG、亮/暗色 README 横幅、1280×640 社交预览图）、Windows 多分辨率 `desktop/assets/deskmate.ico`（16–48px 32 位 DIB + 64–256px PNG）及 Android 自适应图标三层（`ic_launcher_fg.xml` / `ic_launcher_bg.xml` / `ic_launcher_mono.xml`）、登录页品牌图与状态栏单色剪影。
+  - **端侧与文档同步**：更新 Android 应用名/登录页/首页/设置/通知与灵动岛文案（`AppUpdates` 兼容优先匹配 `Deskmate-v*.apk` 并回退 `TwinStudy-v*.apk`）、Windows 窗口标题/托盘/PE 版本信息/主题文案、服务端标题与日报抬头；重写商业化产品风 `README.md` 并附桌面端实机预览图。
+  - **涉及模块**：`tools/brand/`、`docs/brand/`、`docs/screenshots/`、`README.md`、`AGENTS.md`、`android/`、`desktop/`、`server/`。
+
 ## 2.2.0 · 2026-12-06
 
 - **双人共养小树数值重构、自习室体验、动效触觉反馈升级与 Windows 11 轻量化桌面端正式上线（`v2.2.0`）**：

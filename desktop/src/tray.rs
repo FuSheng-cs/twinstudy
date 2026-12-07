@@ -6,7 +6,7 @@ pub const TRAY_MENU_QUIT_ID: &str = "twinstudy_quit";
 pub const TRAY_ICON_SIZE: u32 = 32;
 pub const WINDOW_ICON_SIZE: u32 = 48;
 
-const EMBEDDED_ICO: &[u8] = include_bytes!("../assets/twinstudy.ico");
+const EMBEDDED_ICO: &[u8] = include_bytes!("../assets/deskmate.ico");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -38,7 +38,7 @@ impl TrayController {
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("双影共学 TwinStudy · Todo & 番茄钟")
+            .with_tooltip("同桌 Deskmate · Todo & 番茄钟")
             .with_icon(icon)
             .build()
             .map_err(|e| format!("创建系统托盘失败: {e}"))?;

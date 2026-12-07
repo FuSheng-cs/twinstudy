@@ -263,7 +263,7 @@ fn render_appearance_section(
                                 .color(palette.accent_text()),
                         );
                         ui.label(regular_rich(
-                            "专注当下 · 双影共学",
+                            "专注当下 · 彼此同桌",
                             11.5,
                             palette.text_primary,
                         ));
@@ -547,7 +547,7 @@ pub fn render_auth_panel(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
 
-            semibold_label(ui, "TwinStudy 同步账户", 12.0, palette.text_primary);
+            semibold_label(ui, "同桌同步账户", 12.0, palette.text_primary);
             ui.add_space(7.0);
 
             // Server URL input with focus ring

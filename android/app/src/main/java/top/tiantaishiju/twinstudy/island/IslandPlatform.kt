@@ -336,7 +336,7 @@ object IslandFormatter {
             }
             payload.isPaused -> "已专注 ${payload.liveElapsedSeconds / 60} 分钟 · 点此继续学习"
             payload.isPomodoro -> "番茄目标 ${payload.plannedMinutes} 分钟 · 专注进行中"
-            else -> "自由自习中 · 双影共学陪伴"
+            else -> "自由自习中 · 同桌陪伴"
         }
     }
 
@@ -356,7 +356,7 @@ object IslandFormatter {
             payload.isBreak -> if (payload.isLongBreak) "🌿 深度长休" else "☕ 课间休息"
             payload.isCoStudying -> "💕 同频共学"
             payload.isPaused -> "休息片刻"
-            else -> "双影共学"
+            else -> "同桌"
         }
     }
 

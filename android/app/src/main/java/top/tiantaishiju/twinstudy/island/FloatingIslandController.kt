@@ -102,7 +102,7 @@ class FloatingIslandController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            title = "TwinStudy Focus Capsule"
+            title = "Deskmate Focus Capsule"
             if (Build.VERSION.SDK_INT >= 30) {
                 setFitInsetsTypes(0)
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS

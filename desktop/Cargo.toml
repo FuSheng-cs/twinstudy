@@ -2,7 +2,7 @@
 name = "twinstudy-desktop"
 version = "2.2.0"
 edition = "2021"
-description = "Lightweight Windows 11 desktop companion for TwinStudy (Todo + Pomodoro)"
+description = "Lightweight Windows 11 desktop companion for Deskmate (Todo + Pomodoro)"
 
 [dependencies]
 egui = { version = "0.34", features = ["default_fonts"] }

@@ -548,7 +548,7 @@ class StudyRepository(context: Context) {
         return runCatching {
             val res = api.healthCheck(clean)
             if (res.optBoolean("ok", false)) {
-                "连接成功：双影共学服务端正常"
+                "连接成功：同桌服务端正常"
             } else {
                 error("服务器响应异常")
             }
@@ -773,7 +773,7 @@ class StudyRepository(context: Context) {
                 it.copy(
                     isPairingBusy = false,
                     activeInvite = null,
-                    snackbarMessage = "牵手成功！开始你们的双影共学之旅 🌱"
+                    snackbarMessage = "已成为同桌！一起开始今天的自习吧"
                 )
             }
             refreshAll()

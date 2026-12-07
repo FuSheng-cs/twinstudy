@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application
-        android:label="双影共学 测试"
+        android:label="同桌 测试"
         android:networkSecurityConfig="@xml/debug_network_security"
         tools:replace="android:label" />
 </manifest>

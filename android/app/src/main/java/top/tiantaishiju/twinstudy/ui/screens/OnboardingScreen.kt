@@ -3,6 +3,7 @@ package top.tiantaishiju.twinstudy.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import top.tiantaishiju.twinstudy.BuildConfig
 import top.tiantaishiju.twinstudy.data.AppUiState
+import top.tiantaishiju.twinstudy.R
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.data.TwinConstants
 import top.tiantaishiju.twinstudy.ui.components.TwinCard
@@ -139,25 +142,21 @@ fun OnboardingScreen(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Cozy brand mark
-        Surface(
-            shape = CircleShape,
-            color = TwinColors.SageContainer,
+        // Brand mark
+        Image(
+            painter = painterResource(id = R.drawable.ic_deskmate_mark),
+            contentDescription = "同桌 Deskmate",
             modifier = Modifier.size(68.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(text = "🌱✨", fontSize = 26.sp)
-            }
-        }
+        )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "双影共学 · TwinStudy",
+            text = "同桌 · Deskmate",
             style = MaterialTheme.typography.headlineMedium,
             fontSize = 24.sp
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "把两个人的自习室、计划与微光连在一起",
+            text = "隔着屏幕，也做彼此的同桌",
             style = MaterialTheme.typography.bodySmall
         )
 
@@ -328,7 +327,7 @@ fun OnboardingScreen(
                 }
             } else {
                 TwinPrimaryButton(
-                    text = if (isRegisterMode) "创建账号并进入共学" else "登录双影自习室",
+                    text = if (isRegisterMode) "创建账号并成为同桌" else "回到同桌自习室",
                     onClick = submitAction,
                     modifier = Modifier.fillMaxWidth()
                 )

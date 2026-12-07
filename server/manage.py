@@ -36,7 +36,7 @@ def seed_demo(password: str):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="双影共学数据库管理")
+    parser = argparse.ArgumentParser(description="同桌 Deskmate 数据库管理")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init-db")
     commands.add_parser("seed-demo")

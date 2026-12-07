@@ -9,8 +9,11 @@ import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 
-internal data class UpdateApk(val tag: String, val sizeBytes: Long) {
-    val fileName: String get() = "TwinStudy-$tag.apk"
+internal data class UpdateApk(
+    val tag: String,
+    val sizeBytes: Long,
+    val fileName: String = "Deskmate-$tag.apk",
+) {
     val downloadUrl: String get() = "$RELEASES_URL/download/$tag/$fileName"
     val notesUrl: String get() = "$RELEASES_URL/tag/$tag"
 }
@@ -35,7 +38,7 @@ internal object GitHubUpdates {
         val request = Request.Builder()
             .url("https://api.github.com/repos/$REPOSITORY/releases/latest")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "TwinStudy/$installedVersion")
+            .header("User-Agent", "Deskmate/$installedVersion")
             .build()
         try {
             client.newCall(request).execute().use { response ->
@@ -64,12 +67,15 @@ internal object GitHubUpdates {
         if (latest <= installed) return UpdateCheck.Current
 
         val assets = release.optJSONArray("assets")
-        for (index in 0 until (assets?.length() ?: 0)) {
-            val asset = assets?.optJSONObject(index) ?: continue
-            val apk = UpdateApk(tag, asset.optLong("size"))
-            if (apk.sizeBytes > 0 && asset.optString("state") == "uploaded" &&
-                asset.optString("name") == apk.fileName && asset.optString("browser_download_url") == apk.downloadUrl
-            ) return UpdateCheck.Available(apk)
+        val acceptedNames = listOf("Deskmate-$tag.apk", "TwinStudy-$tag.apk")
+        for (preferredName in acceptedNames) {
+            for (index in 0 until (assets?.length() ?: 0)) {
+                val asset = assets?.optJSONObject(index) ?: continue
+                val apk = UpdateApk(tag, asset.optLong("size"), preferredName)
+                if (apk.sizeBytes > 0 && asset.optString("state") == "uploaded" &&
+                    asset.optString("name") == apk.fileName && asset.optString("browser_download_url") == apk.downloadUrl
+                ) return UpdateCheck.Available(apk)
+            }
         }
         return UpdateCheck.Unavailable("已发布 $tag，安装包暂未就绪。")
     }

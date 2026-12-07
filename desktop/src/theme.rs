@@ -24,7 +24,7 @@ impl ThemeId {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeId::TwinWarm => "双影暖绿",
+            ThemeId::TwinWarm => "松绿暖纸",
             ThemeId::SkyBlue => "晴空蓝",
             ThemeId::SakuraPink => "樱花粉",
             ThemeId::MintGreen => "薄荷绿",
@@ -37,7 +37,7 @@ impl ThemeId {
 
     pub fn mood_badge(self) -> &'static str {
         match self {
-            ThemeId::TwinWarm => "双影暖绿",
+            ThemeId::TwinWarm => "松绿暖纸",
             ThemeId::SkyBlue => "晴空蓝",
             ThemeId::SakuraPink => "樱花粉",
             ThemeId::MintGreen => "薄荷绿",
@@ -57,7 +57,7 @@ pub fn palette_for(id: ThemeId) -> ThemePalette {
     match id {
         ThemeId::TwinWarm => ThemePalette {
             id: ThemeId::TwinWarm,
-            name: "双影暖绿",
+            name: "松绿暖纸",
             canvas_bg: rgb(0xFA, 0xF7, 0xF2),           // #FAF7F2
             header_gradient_top: rgb(0xF4, 0xEF, 0xE6), // #F4EFE6
             card_bg: rgb(0xFF, 0xFF, 0xFF),             // #FFFFFF

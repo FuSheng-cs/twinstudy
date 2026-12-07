@@ -34,7 +34,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
 use winit::window::{UserAttentionType, Window, WindowId, WindowLevel};
 
-const APP_WINDOW_TITLE: &str = "双影共学 TwinStudy";
+const APP_WINDOW_TITLE: &str = "同桌 Deskmate";
 const ONE_PIXEL: NonZeroU32 = NonZeroU32::new(1).unwrap();
 
 #[derive(Debug, Clone, Copy)]

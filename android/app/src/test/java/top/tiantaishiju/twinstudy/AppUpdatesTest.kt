@@ -50,6 +50,17 @@ class AppUpdatesTest {
         assertTrue(GitHubUpdates.readLatest(incomplete, "1.2.0") is UpdateCheck.Available)
     }
 
+    @Test fun prefersDeskmateApkWhenBothAssetsExist() {
+        val tag = "v2.3.0"
+        val both = release(tag).put(
+            "assets",
+            JSONArray().put(asset(tag)).put(deskmateAsset(tag))
+        )
+        val result = GitHubUpdates.readLatest(both, "2.2.0") as UpdateCheck.Available
+        assertEquals("Deskmate-$tag.apk", result.apk.fileName)
+        assertEquals("https://github.com/FuSheng-cs/twinstudy/releases/download/$tag/Deskmate-$tag.apk", result.apk.downloadUrl)
+    }
+
     private fun release(tag: String): JSONObject = JSONObject()
         .put("tag_name", tag)
         .put("draft", false)
@@ -61,4 +72,10 @@ class AppUpdatesTest {
         .put("name", "TwinStudy-$tag.apk")
         .put("size", 1024)
         .put("browser_download_url", "https://github.com/FuSheng-cs/twinstudy/releases/download/$tag/TwinStudy-$tag.apk")
+
+    private fun deskmateAsset(tag: String): JSONObject = JSONObject()
+        .put("state", "uploaded")
+        .put("name", "Deskmate-$tag.apk")
+        .put("size", 1024)
+        .put("browser_download_url", "https://github.com/FuSheng-cs/twinstudy/releases/download/$tag/Deskmate-$tag.apk")
 }

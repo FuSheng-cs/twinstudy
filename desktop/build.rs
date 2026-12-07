@@ -5,7 +5,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=assets/twinstudy.ico");
+    println!("cargo:rerun-if-changed=assets/deskmate.ico");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "windows" {
@@ -14,7 +14,7 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    let ico_path = manifest_dir.join("assets").join("twinstudy.ico");
+    let ico_path = manifest_dir.join("assets").join("deskmate.ico");
     if !ico_path.is_file() {
         panic!("Missing Windows icon file: {}", ico_path.display());
     }
@@ -48,11 +48,11 @@ BEGIN
         BLOCK "080404B0"
         BEGIN
             VALUE "CompanyName", "TiantaiShiju"
-            VALUE "FileDescription", "双影共学 TwinStudy 轻量化桌面端"
+            VALUE "FileDescription", "同桌 Deskmate 桌面端"
             VALUE "FileVersion", "{version}"
             VALUE "InternalName", "twinstudy-desktop"
-            VALUE "OriginalFilename", "TwinStudy-Desktop-v{version}-win64.exe"
-            VALUE "ProductName", "双影共学 TwinStudy"
+            VALUE "OriginalFilename", "Deskmate-Desktop-v{version}-win64.exe"
+            VALUE "ProductName", "同桌 Deskmate"
             VALUE "ProductVersion", "{version}"
         END
     END

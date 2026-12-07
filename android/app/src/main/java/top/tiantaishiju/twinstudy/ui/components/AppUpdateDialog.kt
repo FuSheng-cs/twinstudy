@@ -163,7 +163,7 @@ internal fun AppUpdateDialog(onDismiss: () -> Unit) {
                         modifier = Modifier.offset(x = (-12).dp),
                         onClick = {
                             if (!openExternal(context, Intent(Intent.ACTION_VIEW, Uri.parse(apk.notesUrl)))) {
-                                actionError = "无法打开浏览器，请在 GitHub 查看双影共学的发布页。"
+                                actionError = "无法打开浏览器，请在 GitHub 查看同桌 Deskmate 的发布页。"
                             }
                         }
                     )

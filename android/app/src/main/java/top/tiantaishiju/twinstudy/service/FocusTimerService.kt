@@ -624,7 +624,7 @@ class FocusTimerService : Service() {
                 "实况专注胶囊（原子岛 / 灵动胶囊）",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "进行中的双影共学专注与课间休息倒计时，静默实时更新并适配灵动岛"
+                description = "进行中的同桌专注与课间休息倒计时，静默实时更新并适配灵动岛"
                 setSound(null, null)
                 enableVibration(false)
                 enableLights(false)
@@ -688,7 +688,7 @@ class FocusTimerService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notification = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_notification_leaf)
+                .setSmallIcon(R.drawable.ic_notification_deskmate)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setAutoCancel(true)

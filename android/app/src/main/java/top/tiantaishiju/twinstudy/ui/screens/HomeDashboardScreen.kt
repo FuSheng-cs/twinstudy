@@ -260,7 +260,7 @@ fun HomeDashboardContent(
             else -> "把两个人的陪伴变成向上的微光"
         }
         TwinTopBar(
-            title = "双影共学",
+            title = "同桌",
             subtitle = headerSubtitle,
             trailing = {
                 IconButton(
