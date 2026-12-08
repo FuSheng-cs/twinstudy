@@ -1,1 +1,1 @@
-"""同桌 Deskmate（原双影共学 TwinStudy）后端。"""
+"""同桌 Deskmate 后端。"""

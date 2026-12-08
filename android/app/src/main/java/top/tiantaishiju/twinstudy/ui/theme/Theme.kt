@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 双影共学 1.0 暖纸松绿配色 + 动效/布局基础令牌（供保留的设置页与更新弹窗共用）。
+ * 同桌 Deskmate 暖纸松绿配色 + 动效/布局基础令牌（供保留的设置页与更新弹窗共用）。
  */
 object TwinColors {
     val BgCanvas = Color(0xFFFAF7F2)
