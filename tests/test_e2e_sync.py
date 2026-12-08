@@ -29,19 +29,30 @@ def test_two_user_journey(api, register, login, plan, start, clock):
     assert nudge["sender_name"] == "小博" and nudge["sender_avatar"] == "🌙"
     assert api("GET", "/nudges?unread_only=true", a)["items"] == [nudge]
     api("POST", "/nudges/" + nudge["id"] + "/ack", a, {"reply": "好"})
-    reward = api("POST", "/rewards", a, {"title": "一起散步", "cost_points": 20}, 201)["reward"]
-    assert api("POST", "/rewards/" + reward["id"] + "/redeem", b)["starlight_points"] == 20
+    # Ordinary reward uses redeemer's personal pool (A & B each have 5 focus + 5 plan = 10 personal).
+    personal_reward = api("POST", "/rewards", a, {"title": "独自甜品", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    redeemed_personal = api("POST", "/rewards/" + personal_reward["id"] + "/redeem", a)
+    assert redeemed_personal["my_starlight_points"] == 0 and redeemed_personal["shared_starlight_points"] == 25
+    # Special reward uses the shared co-study pool (5 overlap + 20 daily bonus = 25).
+    reward = api("POST", "/rewards", a, {"title": "一起散步", "cost_points": 20, "pool_type": "shared"}, 201)["reward"]
+    redeemed_shared = api("POST", "/rewards/" + reward["id"] + "/redeem", b)
+    assert redeemed_shared["starlight_points"] == 5 and redeemed_shared["shared_starlight_points"] == 5
+    assert redeemed_shared["my_starlight_points"] == 10
     api("POST", "/rewards/" + reward["id"] + "/fulfill", a)
     for actor in (a, b):
         overview = api("GET", "/couple/overview", actor)
         assert overview["couple"]["today_combined_minutes"] == overview["daily_card"]["combined_minutes"] == 10
+        assert overview["couple"]["today_co_study_minutes"] == overview["daily_card"]["co_study_minutes"] == 5
         assert overview["daily_card"]["my_tasks_done"] == overview["daily_card"]["partner_tasks_done"] == 1
         assert overview["unread_nudges"] == []
-        assert overview["couple"]["starlight_points"] == 20
-        assert api("GET", "/rewards", actor)["rewards"][0]["status"] == "fulfilled"
+        assert overview["couple"]["starlight_points"] == 5
+        assert overview["couple"]["shared_starlight_points"] == 5
+        assert len(api("GET", "/rewards", actor)["rewards"]) == 2
         assert api("GET", "/focus/history", actor)["days"][-1] == {
             "date": clock.day, "my_minutes": 5, "partner_minutes": 5, "sessions_count": 1}
     api("POST", "/couple/unbind", b)
+    assert api("GET", "/me", a)["user"]["starlight_points"] == 0
+    assert api("GET", "/me", b)["user"]["starlight_points"] == 10
     assert api("GET", "/focus/state", a)["today_total_minutes"] == 5
     assert not api("GET", "/plans", b)["shared_tasks"]
     api("POST", "/auth/logout", a)
@@ -50,7 +61,7 @@ def test_two_user_journey(api, register, login, plan, start, clock):
 
 def test_health_headers_and_protected_routes(client, api):
     health = client.get("/healthz")
-    assert health.json() == {"ok": True, "service": "twinstudy", "version": "2.3.0", "db_ok": True}
+    assert health.json() == {"ok": True, "service": "twinstudy", "version": "2.4.0", "db_ok": True}
     assert health.headers["content-type"] == "application/json; charset=utf-8"
     assert health.headers["x-content-type-options"] == "nosniff"
     for path in ("/me", "/couple/overview", "/plans", "/focus/state", "/focus/history", "/nudges", "/rewards"):

@@ -176,6 +176,10 @@ pub struct AuthUser {
     pub daily_target_minutes: i32,
     #[serde(default)]
     pub couple_id: Option<String>,
+    #[serde(default)]
+    pub starlight_points: i32,
+    #[serde(default)]
+    pub total_starlight_earned: i32,
 }
 
 fn default_avatar_emoji() -> String {
@@ -197,6 +201,12 @@ pub struct CoupleSummary {
     pub id: String,
     #[serde(default)]
     pub starlight_points: i32,
+    #[serde(default)]
+    pub shared_starlight_points: i32,
+    #[serde(default)]
+    pub my_starlight_points: i32,
+    #[serde(default)]
+    pub partner_starlight_points: i32,
     #[serde(default = "default_tree_level")]
     pub tree_level: i32,
     #[serde(default)]
@@ -205,6 +215,8 @@ pub struct CoupleSummary {
     pub paired_days: i32,
     #[serde(default)]
     pub today_combined_minutes: i32,
+    #[serde(default)]
+    pub today_co_study_minutes: i32,
 }
 
 fn default_tree_level() -> i32 {
@@ -328,6 +340,10 @@ pub struct TogglePlanResponse {
     #[serde(default)]
     pub starlight_points: i32,
     #[serde(default)]
+    pub my_starlight_points: i32,
+    #[serde(default)]
+    pub shared_starlight_points: i32,
+    #[serde(default)]
     pub points_delta: i32,
 }
 
@@ -431,6 +447,10 @@ pub struct FocusSessionDto {
     #[serde(default)]
     pub earned_points: i32,
     #[serde(default)]
+    pub co_study_minutes: i32,
+    #[serde(default)]
+    pub shared_points_earned: i32,
+    #[serde(default)]
     pub note: String,
 }
 
@@ -461,7 +481,17 @@ pub struct FinishFocusDto {
     #[serde(default)]
     pub focus_bonus: i32,
     #[serde(default)]
+    pub co_study_minutes: i32,
+    #[serde(default)]
+    pub co_study_points: i32,
+    #[serde(default)]
     pub co_study_bonus: i32,
+    #[serde(default)]
+    pub shared_points_earned: i32,
+    #[serde(default)]
+    pub my_starlight_points: i32,
+    #[serde(default)]
+    pub shared_starlight_points: i32,
     #[serde(default)]
     pub starlight_points: i32,
     #[serde(default = "default_tree_level")]

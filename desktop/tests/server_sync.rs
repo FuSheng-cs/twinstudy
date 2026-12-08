@@ -177,16 +177,21 @@ fn end_to_end_server_sync_lifecycle() {
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, created.id);
 
-    // 4. Toggle todo & update todo
+    // 4. Toggle todo & update todo (independent personal starlight works even unpaired)
     let toggled = client
         .toggle_plan(&auth.token, &created.id, Some(true))
         .expect("toggle_plan to true should succeed");
     assert!(toggled.task.my_completed);
+    assert_eq!(toggled.points_delta, 5);
+    assert_eq!(toggled.my_starlight_points, 5);
+    assert_eq!(toggled.shared_starlight_points, 0);
 
     let untoggled = client
         .toggle_plan(&auth.token, &created.id, Some(false))
         .expect("toggle_plan to false should succeed");
     assert!(!untoggled.task.my_completed);
+    assert_eq!(untoggled.points_delta, -5);
+    assert_eq!(untoggled.my_starlight_points, 0);
 
     let updated = client
         .update_plan(

@@ -8,7 +8,9 @@ def test_personal_shared_plans_and_permissions(api, register, pair, plan):
     plan(a, "shared", 409)
     personal = plan(a)
     assert personal["target_minutes"] == 45 and personal["couple_id"] is None
-    assert api("POST", f"/plans/{personal['id']}/toggle", a)["points_delta"] == 0
+    solo_toggle = api("POST", f"/plans/{personal['id']}/toggle", a)
+    assert solo_toggle["points_delta"] == 5 and solo_toggle["my_starlight_points"] == 5
+    assert solo_toggle["shared_starlight_points"] == 0
     a, b = pair(a)
     mine, theirs, shared = plan(a), plan(b), plan(b, "shared")
     result = api("GET", "/plans", a)
@@ -33,20 +35,26 @@ def test_independent_shared_checkins_and_retry(api, pair, plan):
     a, b = pair()
     path = "/plans/" + plan(a, "shared")["id"] + "/toggle"
     first = api("POST", path, a, {"completed": True})
-    assert (first["points_delta"], first["starlight_points"]) == (5, 5)
+    assert (first["points_delta"], first["starlight_points"], first["my_starlight_points"]) == (5, 5, 5)
+    assert first["shared_starlight_points"] == 0
     assert first["task"]["my_completed"] and not first["task"]["partner_completed"]
     assert api("POST", path, a, {"completed": True})["points_delta"] == 0
     assert api("GET", "/plans", b)["shared_tasks"][0]["partner_completed"]
     second = api("POST", path, b)
     assert second["task"]["my_completed"] and second["task"]["partner_completed"]
-    assert second["starlight_points"] == 10
+    # Independent pools: B has 5 personal points, shared pool remains 0.
+    assert (second["starlight_points"], second["my_starlight_points"], second["shared_starlight_points"]) == (5, 5, 0)
     undo = api("POST", path, a, {"completed": False})
-    assert (undo["points_delta"], undo["starlight_points"]) == (-5, 5)
+    assert (undo["points_delta"], undo["starlight_points"], undo["my_starlight_points"]) == (-5, 0, 0)
     assert not undo["task"]["my_completed"] and undo["task"]["partner_completed"]
     assert api("POST", path, a, {"completed": False})["points_delta"] == 0
     overview = api("GET", "/couple/overview", a)
     assert [overview[k]["today_tasks_done"] for k in ("me", "partner")] == [0, 1]
     assert [overview[k]["today_tasks_total"] for k in ("me", "partner")] == [1, 1]
+    assert overview["couple"]["my_starlight_points"] == 0
+    assert overview["couple"]["partner_starlight_points"] == 5
+    assert overview["couple"]["shared_starlight_points"] == 0
+    assert overview["couple"]["total_starlight_earned"] == 5
 
 
 def test_undo_after_spending_clamps_balance(api, pair, plan):
@@ -55,12 +63,13 @@ def test_undo_after_spending_clamps_balance(api, pair, plan):
     second = "/plans/" + plan(a)["id"] + "/toggle"
     api("POST", first, a, {"completed": True})
     api("POST", second, a, {"completed": True})
-    reward = api("POST", "/rewards", b, {"title": "约会", "cost_points": 10}, 201)["reward"]
+    reward = api("POST", "/rewards", b, {"title": "约会", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
     api("POST", f"/rewards/{reward['id']}/redeem", a)
     assert api("POST", first, a, {"completed": False})["starlight_points"] == 0
     assert api("POST", second, a, {"completed": False})["starlight_points"] == 0
     with db.connect() as conn:
         assert tuple(conn.execute("SELECT starlight_points,total_starlight_earned FROM couples").fetchone()) == (0, 0)
+        assert tuple(conn.execute("SELECT starlight_points,total_starlight_earned FROM users WHERE id=?", (a["user"]["id"],)).fetchone()) == (0, 0)
         assert conn.execute("SELECT COUNT(*) FROM plan_checkins").fetchone()[0] == 0
 
 
@@ -95,16 +104,16 @@ def test_plan_checkin_daily_reward_cap_and_next_day_reset(api, pair, plan, clock
     fifth = api("POST", f"/plans/{tasks[4]['id']}/toggle", a, {"completed": True})
     assert (fifth["points_delta"], fifth["starlight_points"]) == (5, 15)
 
-    # Partner has an independent daily quota of 3 rewarded check-ins.
+    # Partner has an independent daily quota of 3 rewarded check-ins and an independent pool.
     partner_task = plan(b, title="伴侣计划")
     partner_res = api("POST", f"/plans/{partner_task['id']}/toggle", b, {"completed": True})
-    assert (partner_res["points_delta"], partner_res["starlight_points"]) == (5, 20)
+    assert (partner_res["points_delta"], partner_res["my_starlight_points"], partner_res["shared_starlight_points"]) == (5, 5, 0)
 
     # Next local day resets user A's daily cap.
     clock.advance(24 * 3600)
     next_day_task = plan(a, title="次日计划", due_date=clock.day)
     next_day_res = api("POST", f"/plans/{next_day_task['id']}/toggle", a, {"completed": True})
-    assert (next_day_res["points_delta"], next_day_res["starlight_points"]) == (5, 25)
+    assert (next_day_res["points_delta"], next_day_res["my_starlight_points"]) == (5, 20)
 
 
 @pytest.mark.parametrize("bad", ["2026-02-29", "20261204", "2026-13-01", "2026-1-01", "", "2026-W01-1"])

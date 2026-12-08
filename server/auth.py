@@ -48,7 +48,7 @@ class ProfilePatch(Patch):
 
 
 PROFILE_FIELDS = ("id", "username", "display_name", "avatar_emoji", "study_goal",
-                  "daily_target_minutes", "couple_id")
+                  "daily_target_minutes", "couple_id", "starlight_points", "total_starlight_earned")
 
 
 def profile(user):

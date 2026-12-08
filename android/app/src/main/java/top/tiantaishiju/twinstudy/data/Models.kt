@@ -29,7 +29,9 @@ data class UserProfile(
     val avatarEmoji: String,
     val studyGoal: String,
     val dailyTargetMinutes: Int,
-    val coupleId: String?
+    val coupleId: String?,
+    val starlightPoints: Int = 0,
+    val totalStarlightEarned: Int = 0
 ) {
     companion object {
         fun fromJson(obj: JSONObject): UserProfile = UserProfile(
@@ -39,7 +41,9 @@ data class UserProfile(
             avatarEmoji = obj.optString("avatar_emoji", "🦊").ifBlank { "🦊" },
             studyGoal = obj.optString("study_goal", ""),
             dailyTargetMinutes = obj.optInt("daily_target_minutes", 120),
-            coupleId = obj.optNullableString("couple_id")
+            coupleId = obj.optNullableString("couple_id"),
+            starlightPoints = obj.optInt("starlight_points", 0),
+            totalStarlightEarned = obj.optInt("total_starlight_earned", 0)
         )
     }
 }
@@ -59,7 +63,9 @@ data class FocusSession(
     val elapsedSeconds: Int,
     val endedAt: Double?,
     val earnedPoints: Int,
-    val note: String
+    val note: String,
+    val coStudyMinutes: Int = 0,
+    val sharedPointsEarned: Int = 0
 ) {
     val isRunning: Boolean get() = status == "running"
     val isPaused: Boolean get() = status == "paused"
@@ -84,7 +90,9 @@ data class FocusSession(
             elapsedSeconds = obj.optInt("elapsed_seconds", 0),
             endedAt = obj.optNullableDouble("ended_at"),
             earnedPoints = obj.optInt("earned_points", 0),
-            note = obj.optString("note", "")
+            note = obj.optString("note", ""),
+            coStudyMinutes = obj.optInt("co_study_minutes", 0),
+            sharedPointsEarned = obj.optInt("shared_points_earned", 0)
         )
     }
 }
@@ -170,11 +178,14 @@ data class RewardCoupon(
     val redeemedByName: String?,
     val redeemedAt: Double?,
     val fulfilledAt: Double?,
-    val createdAt: Double
+    val createdAt: Double,
+    val poolType: String = "personal"
 ) {
     val isAvailable: Boolean get() = status == "available"
     val isRedeemed: Boolean get() = status == "redeemed"
     val isFulfilled: Boolean get() = status == "fulfilled"
+    val isSharedPool: Boolean get() = poolType == "shared"
+    val isPersonalPool: Boolean get() = !isSharedPool
 
     companion object {
         fun fromJson(obj: JSONObject): RewardCoupon = RewardCoupon(
@@ -190,7 +201,8 @@ data class RewardCoupon(
             redeemedByName = obj.optNullableString("redeemed_by_name"),
             redeemedAt = obj.optNullableDouble("redeemed_at"),
             fulfilledAt = obj.optNullableDouble("fulfilled_at"),
-            createdAt = obj.optDouble("created_at", 0.0)
+            createdAt = obj.optDouble("created_at", 0.0),
+            poolType = obj.optString("pool_type", "personal").ifBlank { "personal" }
         )
     }
 }
@@ -211,7 +223,12 @@ data class CoupleSummary(
     val pointsToNextLevel: Int = 0,
     val myTreeFocusMinutes: Int = 0,
     val partnerTreeFocusMinutes: Int = 0,
-    val totalTreeFocusMinutes: Int = 0
+    val totalTreeFocusMinutes: Int = 0,
+    val sharedStarlightPoints: Int = starlightPoints,
+    val myStarlightPoints: Int = 0,
+    val partnerStarlightPoints: Int = 0,
+    val todayCoStudyMinutes: Int = 0,
+    val totalCoStudyMinutes: Int = 0
 ) {
     fun toTreeSnapshot(): TreeSyncSnapshot = TreeSyncSnapshot(
         coupleId = id,
@@ -220,24 +237,36 @@ data class CoupleSummary(
     )
 
     companion object {
-        fun fromJson(obj: JSONObject): CoupleSummary = CoupleSummary(
-            id = obj.optString("id", ""),
-            starlightPoints = obj.optInt("starlight_points", 0),
-            treeLevel = obj.optInt("tree_level", 1),
-            treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
-            nextLevelPoints = obj.optInt("next_level_points", 300),
-            pairedDays = obj.optInt("paired_days", 1),
-            todayCombinedMinutes = obj.optInt("today_combined_minutes", 0),
-            coStudyBonusUnlocked = obj.optBoolean("co_study_bonus_unlocked", false),
-            sharedPlanCount = if (obj.isNull("shared_plan_count")) null else obj.getInt("shared_plan_count"),
-            pendingRewardCount = if (obj.isNull("pending_reward_count")) null else obj.getInt("pending_reward_count"),
-            totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned"),
-            currentStageMinPoints = obj.optInt("current_stage_min_points", 0),
-            pointsToNextLevel = obj.optInt("points_to_next_level", 0),
-            myTreeFocusMinutes = obj.optInt("my_tree_focus_minutes", 0),
-            partnerTreeFocusMinutes = obj.optInt("partner_tree_focus_minutes", 0),
-            totalTreeFocusMinutes = obj.optInt("total_tree_focus_minutes", 0)
-        )
+        fun fromJson(obj: JSONObject): CoupleSummary {
+            val sharedPts = if (obj.has("shared_starlight_points") && !obj.isNull("shared_starlight_points")) {
+                obj.optInt("shared_starlight_points", 0)
+            } else {
+                obj.optInt("starlight_points", 0)
+            }
+            return CoupleSummary(
+                id = obj.optString("id", ""),
+                starlightPoints = obj.optInt("starlight_points", sharedPts),
+                treeLevel = obj.optInt("tree_level", 1),
+                treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
+                nextLevelPoints = obj.optInt("next_level_points", 300),
+                pairedDays = obj.optInt("paired_days", 1),
+                todayCombinedMinutes = obj.optInt("today_combined_minutes", 0),
+                coStudyBonusUnlocked = obj.optBoolean("co_study_bonus_unlocked", false),
+                sharedPlanCount = if (obj.isNull("shared_plan_count")) null else obj.getInt("shared_plan_count"),
+                pendingRewardCount = if (obj.isNull("pending_reward_count")) null else obj.getInt("pending_reward_count"),
+                totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned"),
+                currentStageMinPoints = obj.optInt("current_stage_min_points", 0),
+                pointsToNextLevel = obj.optInt("points_to_next_level", 0),
+                myTreeFocusMinutes = obj.optInt("my_tree_focus_minutes", 0),
+                partnerTreeFocusMinutes = obj.optInt("partner_tree_focus_minutes", 0),
+                totalTreeFocusMinutes = obj.optInt("total_tree_focus_minutes", 0),
+                sharedStarlightPoints = sharedPts,
+                myStarlightPoints = obj.optInt("my_starlight_points", 0),
+                partnerStarlightPoints = obj.optInt("partner_starlight_points", 0),
+                todayCoStudyMinutes = obj.optInt("today_co_study_minutes", 0),
+                totalCoStudyMinutes = obj.optInt("total_co_study_minutes", 0)
+            )
+        }
     }
 }
 
@@ -271,7 +300,8 @@ data class DailyCard(
     val combinedMinutes: Int,
     val myTasksDone: Int,
     val partnerTasksDone: Int,
-    val highlightText: String
+    val highlightText: String,
+    val coStudyMinutes: Int = 0
 ) {
     companion object {
         fun fromJson(obj: JSONObject): DailyCard = DailyCard(
@@ -282,7 +312,8 @@ data class DailyCard(
             combinedMinutes = obj.optInt("combined_minutes", 0),
             myTasksDone = obj.optInt("my_tasks_done", 0),
             partnerTasksDone = obj.optInt("partner_tasks_done", 0),
-            highlightText = obj.optString("highlight_text", "")
+            highlightText = obj.optString("highlight_text", ""),
+            coStudyMinutes = obj.optInt("co_study_minutes", 0)
         )
     }
 }
@@ -381,24 +412,46 @@ data class FinishFocusResult(
     val nextLevelPoints: Int = EnergyTreeProgression.stageForLevel(treeLevel).nextPoints,
     val totalStarlightEarned: Int? = null,
     val focusBonus: Int = 0,
-    val isAutoCompleted: Boolean = false
+    val isAutoCompleted: Boolean = false,
+    val coStudyMinutes: Int = 0,
+    val coStudyPoints: Int = 0,
+    val sharedPointsEarned: Int = coStudyPoints + coStudyBonus,
+    val myStarlightPoints: Int = 0,
+    val sharedStarlightPoints: Int = starlightPoints
 ) {
     companion object {
         fun fromJson(obj: JSONObject): FinishFocusResult {
             val level = obj.optInt("tree_level", 1)
             val fallbackNext = EnergyTreeProgression.stageForLevel(level).nextPoints
+            val coBonus = obj.optInt("co_study_bonus", 0)
+            val coPts = obj.optInt("co_study_points", 0)
+            val sharedDelta = if (obj.has("shared_points_earned") && !obj.isNull("shared_points_earned")) {
+                obj.optInt("shared_points_earned", coPts + coBonus)
+            } else {
+                coPts + coBonus
+            }
+            val sharedBal = if (obj.has("shared_starlight_points") && !obj.isNull("shared_starlight_points")) {
+                obj.optInt("shared_starlight_points", 0)
+            } else {
+                obj.optInt("starlight_points", 0)
+            }
             return FinishFocusResult(
                 session = FocusSession.fromJson(obj.optJSONObject("session") ?: JSONObject()),
                 earnedPoints = obj.optInt("earned_points", 0),
-                coStudyBonus = obj.optInt("co_study_bonus", 0),
-                starlightPoints = obj.optInt("starlight_points", 0),
+                coStudyBonus = coBonus,
+                starlightPoints = obj.optInt("starlight_points", sharedBal),
                 treeLevel = level,
                 treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
                 previousTreeLevel = if (obj.isNull("previous_tree_level")) level else obj.optInt("previous_tree_level", level),
                 leveledUp = obj.optBoolean("leveled_up", false),
                 nextLevelPoints = if (obj.isNull("next_level_points")) fallbackNext else obj.optInt("next_level_points", fallbackNext),
                 totalStarlightEarned = if (obj.isNull("total_starlight_earned")) null else obj.getInt("total_starlight_earned"),
-                focusBonus = obj.optInt("focus_bonus", 0)
+                focusBonus = obj.optInt("focus_bonus", 0),
+                coStudyMinutes = obj.optInt("co_study_minutes", 0),
+                coStudyPoints = coPts,
+                sharedPointsEarned = sharedDelta,
+                myStarlightPoints = obj.optInt("my_starlight_points", 0),
+                sharedStarlightPoints = sharedBal
             )
         }
     }
@@ -409,16 +462,29 @@ data class RewardsResponse(
     val treeLevel: Int,
     val treeStageName: String,
     val nextLevelPoints: Int,
-    val rewards: List<RewardCoupon>
+    val rewards: List<RewardCoupon>,
+    val sharedStarlightPoints: Int = starlightPoints,
+    val myStarlightPoints: Int = 0,
+    val partnerStarlightPoints: Int = 0
 ) {
     companion object {
-        fun fromJson(obj: JSONObject): RewardsResponse = RewardsResponse(
-            starlightPoints = obj.optInt("starlight_points", 0),
-            treeLevel = obj.optInt("tree_level", 1),
-            treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
-            nextLevelPoints = obj.optInt("next_level_points", 300),
-            rewards = obj.optJSONArray("rewards").toList { RewardCoupon.fromJson(it) }
-        )
+        fun fromJson(obj: JSONObject): RewardsResponse {
+            val sharedPts = if (obj.has("shared_starlight_points") && !obj.isNull("shared_starlight_points")) {
+                obj.optInt("shared_starlight_points", 0)
+            } else {
+                obj.optInt("starlight_points", 0)
+            }
+            return RewardsResponse(
+                starlightPoints = obj.optInt("starlight_points", sharedPts),
+                treeLevel = obj.optInt("tree_level", 1),
+                treeStageName = obj.optString("tree_stage_name", "嫩芽萌动"),
+                nextLevelPoints = obj.optInt("next_level_points", 300),
+                rewards = obj.optJSONArray("rewards").toList { RewardCoupon.fromJson(it) },
+                sharedStarlightPoints = sharedPts,
+                myStarlightPoints = obj.optInt("my_starlight_points", 0),
+                partnerStarlightPoints = obj.optInt("partner_starlight_points", 0)
+            )
+        }
     }
 }
 
@@ -484,6 +550,12 @@ enum class RewardFilter(val label: String) {
     FULFILLED("已兑现")
 }
 
+enum class RewardPoolFilter(val label: String) {
+    ALL("全部"),
+    PERSONAL("普通·个人"),
+    SHARED("特殊·共同")
+}
+
 object RewardCatalog {
     private fun statusRank(reward: RewardCoupon): Int = when {
         reward.isRedeemed -> 0
@@ -503,6 +575,14 @@ object RewardCatalog {
                 .thenByDescending { it.createdAt }
                 .thenBy { it.id }
         )
+    }
+
+    fun filterByPool(rewards: List<RewardCoupon>, poolFilter: RewardPoolFilter): List<RewardCoupon> {
+        return when (poolFilter) {
+            RewardPoolFilter.ALL -> rewards
+            RewardPoolFilter.PERSONAL -> rewards.filter { it.isPersonalPool }
+            RewardPoolFilter.SHARED -> rewards.filter { it.isSharedPool }
+        }
     }
 }
 

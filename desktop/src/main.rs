@@ -208,6 +208,7 @@ enum NetResult {
         gen: u64,
         task: TodoItem,
         points_delta: i32,
+        my_starlight_points: i32,
     },
     TodoToggleFailed {
         gen: u64,
@@ -233,6 +234,10 @@ enum NetResult {
         gen: u64,
         session_id: String,
         earned_points: i32,
+        shared_points_earned: i32,
+        co_study_minutes: i32,
+        my_starlight_points: i32,
+        shared_starlight_points: i32,
         is_natural_pomodoro: bool,
     },
     FocusAbandoned {
@@ -1106,16 +1111,22 @@ impl TwinStudyApp {
                     );
                 }
                 NetResult::TodoToggled {
-                    task, points_delta, ..
+                    task,
+                    points_delta,
+                    my_starlight_points,
+                    ..
                 } => {
                     let state = &mut guard.state;
                     if let Some(existing) = state.todos.iter_mut().find(|t| t.id == task.id) {
                         *existing = task.clone();
                     }
+                    if let Some(auth) = state.auth.as_mut() {
+                        auth.user.starlight_points = my_starlight_points;
+                    }
                     if task.my_completed && points_delta > 0 {
                         show_toast(
                             state,
-                            format!("已完成打卡 · +{points_delta} 星光"),
+                            format!("已完成打卡 · 个人星光 +{points_delta} ✨"),
                             ToastKind::Success,
                             now_ms,
                         );
@@ -1190,6 +1201,10 @@ impl TwinStudyApp {
                 NetResult::FocusFinished {
                     session_id,
                     earned_points,
+                    shared_points_earned,
+                    co_study_minutes,
+                    my_starlight_points,
+                    shared_starlight_points,
                     is_natural_pomodoro,
                     ..
                 } => {
@@ -1202,19 +1217,36 @@ impl TwinStudyApp {
                         state.pending_settlement = None;
                         let _ = store.clear_pending_settlement();
                     }
+                    if let Some(auth) = state.auth.as_mut() {
+                        auth.user.starlight_points = my_starlight_points;
+                    }
+                    if let Some(couple) = state.couple.as_mut() {
+                        couple.starlight_points = shared_starlight_points;
+                        couple.shared_starlight_points = shared_starlight_points;
+                        couple.my_starlight_points = my_starlight_points;
+                    }
+                    let reward_suffix = if shared_points_earned > 0 {
+                        format!("个人 +{earned_points} · 共同池 +{shared_points_earned} ✨")
+                    } else if co_study_minutes > 0 {
+                        format!("个人 +{earned_points} ✨（共学 {co_study_minutes}m）")
+                    } else {
+                        format!("个人 +{earned_points} 星光")
+                    };
                     if is_natural_pomodoro {
-                        if state.settings.notifications_enabled && earned_points > 0 {
+                        if state.settings.notifications_enabled
+                            && (earned_points > 0 || shared_points_earned > 0)
+                        {
                             show_toast(
                                 state,
-                                format!("完成一轮专注 ✨ +{earned_points} 星光"),
+                                format!("完成一轮专注 ✨ {reward_suffix}"),
                                 ToastKind::Success,
                                 now_ms,
                             );
                         }
-                    } else if earned_points > 0 {
+                    } else if earned_points > 0 || shared_points_earned > 0 {
                         show_toast(
                             state,
-                            format!("已提前完成专注 · +{earned_points} 星光"),
+                            format!("已提前完成专注 · {reward_suffix}"),
                             ToastKind::Success,
                             now_ms,
                         );
@@ -3196,6 +3228,7 @@ fn execute_net_request(req: NetRequest) -> NetResult {
                     gen,
                     task: resp.task,
                     points_delta: resp.points_delta,
+                    my_starlight_points: resp.my_starlight_points,
                 },
                 Err(e) if e.is_unauthorized() => NetResult::Unauthorized {
                     gen,
@@ -3319,6 +3352,10 @@ fn execute_net_request(req: NetRequest) -> NetResult {
                     gen,
                     session_id,
                     earned_points: dto.earned_points,
+                    shared_points_earned: dto.shared_points_earned,
+                    co_study_minutes: dto.co_study_minutes,
+                    my_starlight_points: dto.my_starlight_points,
+                    shared_starlight_points: dto.shared_starlight_points,
                     is_natural_pomodoro,
                 },
                 Err(e) if e.is_unauthorized() => NetResult::Unauthorized {
@@ -3642,6 +3679,8 @@ mod tests {
             elapsed_seconds: 1600,
             ended_at: None,
             earned_points: 0,
+            co_study_minutes: 0,
+            shared_points_earned: 0,
             note: String::new(),
         }
     }

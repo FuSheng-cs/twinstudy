@@ -827,6 +827,8 @@ fn probe_focus_to_mini_micro_drag_never_triggers_start_drag() {
         elapsed_seconds: 0,
         ended_at: None,
         earned_points: 0,
+        co_study_minutes: 0,
+        shared_points_earned: 0,
         note: String::new(),
     });
     state.focus_anchor_ms = 1_765_000_000_000;

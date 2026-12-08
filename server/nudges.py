@@ -26,18 +26,21 @@ class Ack(Model):
 RewardTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 RewardDescription = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
 RewardCost = Annotated[int, Field(ge=10, le=5000)]
+RewardPool = Literal["personal", "shared"]
 
 
 class NewReward(Model):
     title: RewardTitle
     description: RewardDescription = ""
     cost_points: RewardCost
+    pool_type: RewardPool = "personal"
 
 
 class RewardPatch(Patch):
     title: RewardTitle | None = None
     description: RewardDescription | None = None
     cost_points: RewardCost | None = None
+    pool_type: RewardPool | None = None
 
 
 def require_pair(me):
@@ -116,8 +119,14 @@ def reward_row(conn, me, rid):
 
 @router.get("/rewards")
 def rewards(conn: Conn, me: Me):
+    other = db.partner(conn, me)
     rows = conn.execute(REWARD + " WHERE r.couple_id=? ORDER BY r.created_at DESC,r.id", (me["couple_id"],))
-    return {**db.growth(conn, me["couple_id"]), "rewards": [dict(row) for row in rows]}
+    return {
+        **db.growth(conn, me["couple_id"]),
+        "my_starlight_points": db.user_points(conn, me["id"]),
+        "partner_starlight_points": db.user_points(conn, other["id"]) if other else 0,
+        "rewards": [dict(row) for row in rows],
+    }
 
 
 @router.post("/rewards", status_code=201)
@@ -125,9 +134,10 @@ def create_reward(data: NewReward, conn: Conn, me: Me):
     require_pair(me)
     rid = db.new_id()
     conn.execute(
-        """INSERT INTO rewards(id,couple_id,creator_id,title,description,cost_points,created_at)
-           VALUES (?,?,?,?,?,?,?)""",
-        (rid, me["couple_id"], me["id"], data.title, data.description, data.cost_points, db.now()),
+        """INSERT INTO rewards(id,couple_id,creator_id,title,description,cost_points,pool_type,created_at)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (rid, me["couple_id"], me["id"], data.title, data.description, data.cost_points,
+         data.pool_type, db.now()),
     )
     return {"reward": reward_row(conn, me, rid)}
 
@@ -169,20 +179,34 @@ def redeem(reward_id: str, conn: Conn, me: Me):
     if reward["status"] != "available":
         raise HTTPException(409, "约定券已被兑换")
     cost = reward["cost_points"]
-    debit = conn.execute(
-        "UPDATE couples SET starlight_points=starlight_points-? WHERE id=? AND starlight_points>=?",
-        (cost, me["couple_id"], cost),
-    )
-    if debit.rowcount == 0:
-        raise HTTPException(409, "星光点数不足")
+    if reward["pool_type"] == "shared":
+        debit = conn.execute(
+            "UPDATE couples SET starlight_points=starlight_points-? WHERE id=? AND starlight_points>=?",
+            (cost, me["couple_id"], cost),
+        )
+        if debit.rowcount == 0:
+            raise HTTPException(409, "共同星光点数不足")
+    else:
+        debit = conn.execute(
+            "UPDATE users SET starlight_points=starlight_points-? WHERE id=? AND starlight_points>=?",
+            (cost, me["id"], cost),
+        )
+        if debit.rowcount == 0:
+            raise HTTPException(409, "个人星光点数不足")
     changed = conn.execute(
         """UPDATE rewards SET status='redeemed',redeemed_by=?,redeemed_at=?
            WHERE id=? AND status='available'""", (me["id"], db.now(), reward_id),
     )
     if changed.rowcount == 0:
         raise HTTPException(409, "约定券已被兑换")
-    return {"reward": reward_row(conn, me, reward_id),
-            "starlight_points": db.growth(conn, me["couple_id"])["starlight_points"]}
+    my_balance = db.user_points(conn, me["id"])
+    shared_balance = db.growth(conn, me["couple_id"])["shared_starlight_points"]
+    return {
+        "reward": reward_row(conn, me, reward_id),
+        "starlight_points": shared_balance if reward["pool_type"] == "shared" else my_balance,
+        "my_starlight_points": my_balance,
+        "shared_starlight_points": shared_balance,
+    }
 
 
 @router.post("/rewards/{reward_id}/fulfill")

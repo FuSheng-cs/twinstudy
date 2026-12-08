@@ -50,35 +50,55 @@ def test_free_limit_and_abandon_excluded(api, register, start, clock):
     assert api("GET", "/couple/overview", a)["me"]["streak_days"] == 0
     sid = start(a)["id"]
     clock.advance(60)
-    assert api("POST", f"/focus/{sid}/finish", a)["earned_points"] == 0
+    solo_res = api("POST", f"/focus/{sid}/finish", a)
+    assert solo_res["earned_points"] == 1
+    assert solo_res["my_starlight_points"] == 1
+    assert solo_res["shared_starlight_points"] == 0
     assert api("GET", "/focus/state", a)["today_total_minutes"] == 1
 
 
 @pytest.mark.parametrize("partner_state", ["running", "paused", "completed"])
-def test_daily_bonus_at_minute_boundary(api, pair, start, clock, partner_state):
+def test_co_study_overlap_at_minute_boundary(api, pair, start, clock, partner_state):
     a, b = pair()
     pa, pb = "/focus/" + start(a)["id"], "/focus/" + start(b)["id"]
     clock.advance(59)
     quick = api("POST", pa + "/finish", a)
-    assert (quick["earned_points"], quick["co_study_bonus"], quick["starlight_points"]) == (0, 0, 0)
+    assert (quick["earned_points"], quick["co_study_points"], quick["co_study_bonus"], quick["shared_starlight_points"]) == (0, 0, 0, 0)
     assert api("GET", "/couple/overview", a)["me"]["streak_days"] == 0
     clock.advance(1)
+    # Now t=60: B has been running for 60s ([0, 60]).
     if partner_state == "paused":
+        # B pauses at t=60 -> B was NOT active during A's second session [60, 120].
         api("POST", pb + "/heartbeat", b, {"action": "pause"})
     elif partner_state == "completed":
-        assert api("POST", pb + "/finish", b)["co_study_bonus"] == 0
+        # B completes at t=60 -> non-overlapping with A's second session [60, 120].
+        b_done = api("POST", pb + "/finish", b)
+        assert (b_done["earned_points"], b_done["co_study_points"], b_done["co_study_bonus"]) == (1, 0, 0)
     pa = "/focus/" + start(a)["id"]
     clock.advance(60)
     result = api("POST", pa + "/finish", a)
-    assert (result["earned_points"], result["co_study_bonus"]) == (1, 20)
-    if partner_state != "completed":
-        assert api("POST", pb + "/finish", b)["co_study_bonus"] == 0
+    if partner_state == "running":
+        # A [60, 120] overlapped B [0, 120] for 60s -> +1 overlap + 20 daily bonus = 21 shared!
+        assert (result["earned_points"], result["co_study_minutes"], result["co_study_points"], result["co_study_bonus"]) == (1, 1, 1, 20)
+        assert result["shared_points_earned"] == 21
+        b_done = api("POST", pb + "/finish", b)
+        # B's finish sees the 1m overlap already credited -> no double counting!
+        assert (b_done["earned_points"], b_done["co_study_minutes"], b_done["co_study_points"], b_done["co_study_bonus"]) == (2, 1, 0, 0)
+    else:
+        # No real-time overlap with B during [60, 120] -> shared pool stays 0!
+        assert (result["earned_points"], result["co_study_minutes"], result["co_study_points"], result["co_study_bonus"]) == (1, 0, 0, 0)
+        if partner_state == "paused":
+            assert api("POST", pb + "/finish", b)["co_study_bonus"] == 0
     overview = api("GET", "/couple/overview", b)
-    assert overview["couple"]["co_study_bonus_unlocked"] is True
-    assert overview["couple"]["starlight_points"] == (23 if partner_state == "running" else 22)
+    assert overview["couple"]["co_study_bonus_unlocked"] is (partner_state == "running")
+    assert overview["couple"]["shared_starlight_points"] == (21 if partner_state == "running" else 0)
+    assert overview["couple"]["my_starlight_points"] == (2 if partner_state == "running" else 1)
+    assert overview["couple"]["partner_starlight_points"] == 1
     assert overview["daily_card"]["combined_minutes"] == (3 if partner_state == "running" else 2)
     with db.connect() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM couple_daily_bonuses").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM couple_daily_bonuses").fetchone()[0] == (
+            1 if partner_state == "running" else 0
+        )
 
 
 def test_midnight_and_streak_with_focus_and_checkin(api, pair, plan, start, clock):
@@ -87,19 +107,29 @@ def test_midnight_and_streak_with_focus_and_checkin(api, pair, plan, start, cloc
     first_day = clock.day
     left, right = start(a)["id"], start(b)["id"]
     clock.advance(60)
-    assert api("POST", f"/focus/{left}/finish", a)["co_study_bonus"] == 20
+    first_res = api("POST", f"/focus/{left}/finish", a)
+    assert (first_res["co_study_points"], first_res["co_study_bonus"]) == (1, 20)
     api("POST", f"/focus/{right}/finish", b)
     clock.advance(60)
     assert clock.day != first_day
     second_day = clock.day
     assert api("GET", "/couple/overview", a)["me"]["streak_days"] == 1
     assert api("GET", "/couple/overview", a)["couple"]["co_study_bonus_unlocked"] is False
+    # Day 2: A studies solo first, then B studies simultaneously with A's second session
     left = start(a)["id"]
     clock.advance(60)
     assert api("POST", f"/focus/{left}/finish", a)["co_study_bonus"] == 0
-    right = start(b)["id"]
+    # Non-overlapping solo session by B does NOT unlock shared pool bonus
+    right_solo = start(b)["id"]
     clock.advance(60)
-    assert api("POST", f"/focus/{right}/finish", b)["co_study_bonus"] == 20
+    solo_b_res = api("POST", f"/focus/{right_solo}/finish", b)
+    assert (solo_b_res["co_study_points"], solo_b_res["co_study_bonus"]) == (0, 0)
+    # Simultaneous Day 2 session unlocks Day 2 shared pool bonus!
+    left2, right2 = start(a)["id"], start(b)["id"]
+    clock.advance(60)
+    co_b_res = api("POST", f"/focus/{right2}/finish", b)
+    assert (co_b_res["co_study_points"], co_b_res["co_study_bonus"]) == (1, 20)
+    assert api("POST", f"/focus/{left2}/finish", a)["shared_points_earned"] == 0
     clock.advance(86400)
     task = plan(a)
     api("POST", f"/plans/{task['id']}/toggle", a)
@@ -109,10 +139,11 @@ def test_midnight_and_streak_with_focus_and_checkin(api, pair, plan, start, cloc
     clock.advance(86400)
     assert api("GET", "/couple/overview", a)["me"]["streak_days"] == 0
     report = api("GET", "/focus/history?days=7", a)
-    assert len(report["days"]) == 7 and len(report["recent_sessions"]) == 2
-    for day in (first_day, second_day):
-        assert next(row for row in report["days"] if row["date"] == day) == {
-            "date": day, "my_minutes": 1, "partner_minutes": 1, "sessions_count": 1}
+    assert len(report["days"]) == 7 and len(report["recent_sessions"]) == 3
+    assert next(row for row in report["days"] if row["date"] == first_day) == {
+        "date": first_day, "my_minutes": 1, "partner_minutes": 1, "sessions_count": 1}
+    assert next(row for row in report["days"] if row["date"] == second_day) == {
+        "date": second_day, "my_minutes": 2, "partner_minutes": 2, "sessions_count": 2}
     assert api("GET", "/focus/history?days=1", a)["recent_sessions"] == []
 
 
@@ -123,8 +154,72 @@ def test_paused_partner_under_one_minute_cannot_unlock_bonus(api, pair, start, c
     api("POST", f"/focus/{right}/heartbeat", b, {"action": "pause"})
     clock.advance(61)
     finished = api("POST", f"/focus/{left}/finish", a)
-    assert (finished["earned_points"], finished["co_study_bonus"]) == (2, 0)
+    assert (finished["earned_points"], finished["co_study_points"], finished["co_study_bonus"]) == (2, 0, 0)
     assert api("GET", "/couple/overview", b)["couple"]["co_study_bonus_unlocked"] is False
+    assert api("GET", "/couple/overview", b)["couple"]["shared_starlight_points"] == 0
+
+
+def test_real_time_overlap_pauses_dedup_and_overdue_clamping(api, pair, start, clock):
+    a, b = pair()
+    # A studies [0..30m] with a 10m pause at [10..20m] (active: [0..10m], [20..30m] = 20m).
+    # B studies continuously [5..35m] (active: [5..35m] = 30m).
+    # True simultaneous overlap: [5..10m] (5m) + [20..30m] (10m) = 15m!
+    sa = start(a, mode="free")["id"]
+    clock.advance(5 * 60)
+    sb = start(b, mode="free")["id"]
+    clock.advance(5 * 60)  # t = 10m
+    api("POST", f"/focus/{sa}/heartbeat", a, {"action": "pause"})
+    clock.advance(10 * 60)  # t = 20m
+    api("POST", f"/focus/{sa}/heartbeat", a, {"action": "resume"})
+    clock.advance(10 * 60)  # t = 30m
+    fa = api("POST", f"/focus/{sa}/finish", a)
+    assert fa["earned_points"] == 20  # 20m active, no 25m bonus
+    assert (fa["co_study_minutes"], fa["co_study_points"], fa["co_study_bonus"]) == (15, 15, 20)
+    assert fa["shared_points_earned"] == 35
+    assert fa["shared_starlight_points"] == 35
+
+    # A starts a second session at t = 32m..40m while B finishes at t = 35m -> extra 3m overlap [32..35m]!
+    clock.advance(2 * 60)  # t = 32m
+    sa2 = start(a, mode="free")["id"]
+    clock.advance(3 * 60)  # t = 35m
+    fb = api("POST", f"/focus/{sb}/finish", b)
+    assert fb["earned_points"] == 35  # 30m + 5 bonus
+    assert fb["co_study_minutes"] == 18  # 15m with sa + 3m with sa2
+    assert (fb["co_study_points"], fb["co_study_bonus"]) == (3, 0)  # only the new 3m credited!
+    assert fb["shared_starlight_points"] == 38
+
+    clock.advance(5 * 60)  # t = 40m
+    fa2 = api("POST", f"/focus/{sa2}/finish", a)
+    assert fa2["earned_points"] == 8
+    assert (fa2["co_study_minutes"], fa2["co_study_points"], fa2["shared_points_earned"]) == (3, 0, 0)
+    assert fa2["shared_starlight_points"] == 38
+
+    # Overdue pomodoro clamping: A starts 5m pomodoro at t=40m (ends at t=45m) and forgets to finish.
+    # B starts at t=50m..60m -> MUST have 0 overlap with A's overdue pomodoro!
+    s_overdue = start(a, mode="pomodoro", planned_minutes=5)["id"]
+    clock.advance(10 * 60)  # t = 50m
+    sb2 = start(b, mode="free")["id"]
+    clock.advance(10 * 60)  # t = 60m
+    fb2 = api("POST", f"/focus/{sb2}/finish", b)
+    assert (fb2["co_study_minutes"], fb2["co_study_points"], fb2["shared_points_earned"]) == (0, 0, 0)
+    fa_overdue = api("POST", f"/focus/{s_overdue}/finish", a)
+    assert (fa_overdue["earned_points"], fa_overdue["co_study_minutes"], fa_overdue["shared_points_earned"]) == (5, 0, 0)
+    assert fa_overdue["shared_starlight_points"] == 38
+
+    # Midnight finish of already-credited overlap must NOT unlock next-day bonus.
+    clock.advance(12 * 3600)  # jump past midnight
+    day_before = clock.day
+    # Start near 23:55
+    s_night_a = start(a, mode="free")["id"]
+    s_night_b = start(b, mode="free")["id"]
+    clock.advance(5 * 60)
+    api("POST", f"/focus/{s_night_a}/finish", a)
+    # Advance to next day, then B finishes without overlapping on the new day
+    clock.advance(24 * 3600)
+    assert clock.day != day_before
+    # Note: B ran for >240m so clamped to 240m ending on day_before+something; overlap was already credited
+    fb_late = api("POST", f"/focus/{s_night_b}/finish", b)
+    assert fb_late["co_study_points"] == 0 and fb_late["co_study_bonus"] == 0
 
 
 def test_focus_ownership_and_plan_reference(api, pair, plan, start):
@@ -153,5 +248,11 @@ def test_concurrent_starts_and_finishes(client, api, pair, start, race, clock):
     clock.advance(600)
     results = race(lambda: post(pa, a), lambda: post(pb, b))
     assert [r.status_code for r in results] == [200, 200]
+    # Simultaneous 10m study -> overlap (10) + daily bonus (20) = 30 shared points credited exactly once!
+    assert sorted(r.json()["co_study_points"] for r in results) == [0, 10]
     assert sorted(r.json()["co_study_bonus"] for r in results) == [0, 20]
-    assert api("GET", "/rewards", a)["starlight_points"] == 40
+    assert sorted(r.json()["shared_points_earned"] for r in results) == [0, 30]
+    rewards_a = api("GET", "/rewards", a)
+    assert rewards_a["shared_starlight_points"] == 30
+    assert rewards_a["my_starlight_points"] == 10
+    assert rewards_a["partner_starlight_points"] == 10

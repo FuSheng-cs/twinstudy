@@ -21,18 +21,33 @@ def create_pair(conn, first, second, now):
 
 
 def summary(conn, cid, day, combined, me_id=None, partner_id=None):
-    row = conn.execute("SELECT created_at,total_starlight_earned FROM couples WHERE id=? AND status='active'", (cid,)).fetchone()
+    row = conn.execute(
+        """SELECT created_at, total_starlight_earned, co_study_credited_minutes
+           FROM couples WHERE id=? AND status='active'""",
+        (cid,),
+    ).fetchone()
     if row is None:
         return None
     unlocked = conn.execute("SELECT 1 FROM couple_daily_bonuses WHERE couple_id=? AND date=?",
                             (cid, day.isoformat())).fetchone()
     shared = conn.execute("SELECT COUNT(*) FROM plans WHERE couple_id=? AND scope='shared'", (cid,)).fetchone()[0]
     pending = conn.execute("SELECT COUNT(*) FROM rewards WHERE couple_id=? AND status='redeemed'", (cid,)).fetchone()[0]
-    return {"id": cid, **db.growth(conn, cid), "shared_plan_count": shared, "pending_reward_count": pending,
-            "total_starlight_earned": row["total_starlight_earned"],
-            "paired_days": max(0, (day - db.local_date(row["created_at"])).days + 1),
-            "today_combined_minutes": combined, "co_study_bonus_unlocked": bool(unlocked),
-            **db.tree_details(conn, cid, me_id, partner_id)}
+    today_co = db.today_co_study_minutes(conn, cid, day)
+    return {
+        "id": cid,
+        **db.growth(conn, cid),
+        "my_starlight_points": db.user_points(conn, me_id),
+        "partner_starlight_points": db.user_points(conn, partner_id),
+        "shared_plan_count": shared,
+        "pending_reward_count": pending,
+        "total_starlight_earned": row["total_starlight_earned"],
+        "paired_days": max(0, (day - db.local_date(row["created_at"])).days + 1),
+        "today_combined_minutes": combined,
+        "today_co_study_minutes": today_co,
+        "total_co_study_minutes": row["co_study_credited_minutes"],
+        "co_study_bonus_unlocked": bool(unlocked),
+        **db.tree_details(conn, cid, me_id, partner_id),
+    }
 
 
 def couple_today(conn, me):
@@ -130,10 +145,17 @@ def overview(conn: Conn, me: Me, date: str | None = None):
     if other:
         theirs = stats(conn, other, day, tasks["partner_tasks"] + tasks["shared_tasks"], "partner_completed", now)
         combined = mine["today_focus_minutes"] + theirs["today_focus_minutes"]
+        co_study_mins = db.today_co_study_minutes(conn, me["couple_id"], day)
+        highlight = (
+            f"今天累计专注 {combined} 分钟，并肩同频共学 {co_study_mins} 分钟 ✨"
+            if co_study_mins > 0
+            else f"今天一起专注了 {combined} 分钟"
+        )
         card = {"date": day.isoformat(), "headline": "同桌共学日报", "my_minutes": mine["today_focus_minutes"],
                 "partner_minutes": theirs["today_focus_minutes"], "combined_minutes": combined,
+                "co_study_minutes": co_study_mins,
                 "my_tasks_done": mine["today_tasks_done"], "partner_tasks_done": theirs["today_tasks_done"],
-                "highlight_text": f"今天一起专注了 {combined} 分钟"}
+                "highlight_text": highlight}
         result.update(partner=theirs, couple=summary(conn, me["couple_id"], day, combined, me["id"], other["id"]),
                       unread_nudges=nudges.inbox(conn, me, True), daily_card=card)
     return result

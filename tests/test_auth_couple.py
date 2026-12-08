@@ -8,8 +8,11 @@ from server import db
 def test_registration_login_logout_and_profile(api, register, login):
     user = register("alice")
     assert set(user["user"]) == {"id", "username", "display_name", "avatar_emoji", "study_goal",
-                                 "daily_target_minutes", "couple_id"}
+                                 "daily_target_minutes", "couple_id", "starlight_points",
+                                 "total_starlight_earned"}
     assert user["user"]["couple_id"] is None
+    assert user["user"]["starlight_points"] == 0
+    assert user["user"]["total_starlight_earned"] == 0
     with db.connect() as conn:
         hashed = conn.execute("SELECT password_hash FROM users").fetchone()[0]
         assert conn.execute("SELECT token_hash FROM tokens").fetchone()[0] == db.digest(user["token"])
@@ -103,9 +106,12 @@ def test_unbind_rebind_separates_records_and_preserves_personal_history(api, pai
     api("POST", f"/rewards/{coupon['id']}/redeem", a, status=403)
     api("PATCH", f"/plans/{old_shared['id']}", b, {"title": "旧计划"}, 403)
     new = plan(c, "shared")
-    api("POST", f"/plans/{new['id']}/toggle", a)
+    checked_new = api("POST", f"/plans/{new['id']}/toggle", a)
+    assert checked_new["my_starlight_points"] == 12 and checked_new["points_delta"] == 5
     undo = api("POST", f"/plans/{own['id']}/toggle", a, {"completed": False})
-    assert undo["starlight_points"] == 5 and undo["points_delta"] == 0
+    assert undo["starlight_points"] == 7 and undo["my_starlight_points"] == 7 and undo["points_delta"] == -5
+    # Undoing a check-in from the previous couple must not deduct from the new couple's tree XP.
+    assert api("GET", "/couple/overview", a)["couple"]["total_starlight_earned"] == 5
 
 
 def test_two_users_race_to_bind_one_invite(api, client, register, race):

@@ -39,31 +39,47 @@ def test_nudges_cooldown_unread_and_ack(api, pair, register, clock):
 
 def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     a = register()
-    coupon = {"title": "一杯奶茶", "description": "周末一起喝", "cost_points": 300}
-    assert api("GET", "/rewards", a) == {"starlight_points": 0, "tree_level": 1,
-        "tree_stage_name": "嫩芽萌动", "next_level_points": 300, "rewards": []}
+    coupon = {"title": "一杯奶茶", "description": "周末一起喝", "cost_points": 300, "pool_type": "personal"}
+    assert api("GET", "/rewards", a) == {
+        "starlight_points": 0,
+        "shared_starlight_points": 0,
+        "my_starlight_points": 0,
+        "partner_starlight_points": 0,
+        "tree_level": 1,
+        "tree_stage_name": "嫩芽萌动",
+        "next_level_points": 300,
+        "rewards": [],
+    }
     api("POST", "/rewards", a, coupon, 409)
     a, b = pair(a)
     c, _ = pair()
     reward = api("POST", "/rewards", a, coupon, 201)["reward"]
     path = "/rewards/" + reward["id"]
     assert reward["creator_name"] == a["user"]["display_name"] and reward["status"] == "available"
+    assert reward["pool_type"] == "personal"
     api("POST", path + "/fulfill", b, status=409)
     api("POST", path + "/redeem", b, status=409)
     api("POST", path + "/redeem", c, status=403)
-    # 180m (+15 bonus = 195) + 90m (+15 bonus = 105) = 300 points -> crosses Lv.2
+    # A earns 300 personal points: 180m (+15 bonus = 195) + 90m (+15 bonus = 105) = 300 -> crosses Lv.2
     sid1 = start(a)["id"]
     clock.advance(180 * 60)
     api("POST", f"/focus/{sid1}/finish", a)
     sid2 = start(a)["id"]
     clock.advance(90 * 60)
     api("POST", f"/focus/{sid2}/finish", a)
-    redeemed = api("POST", path + "/redeem", b)
+    # B has 0 personal points so B CANNOT redeem ordinary personal reward using A's points!
+    api("POST", path + "/redeem", b, status=409)
+    # A redeems ordinary personal reward -> deducts from A's personal pool.
+    redeemed = api("POST", path + "/redeem", a)
     assert redeemed["starlight_points"] == 0
-    assert redeemed["reward"]["redeemed_by_name"] == b["user"]["display_name"]
+    assert redeemed["my_starlight_points"] == 0
+    assert redeemed["shared_starlight_points"] == 0
+    assert redeemed["reward"]["redeemed_by_name"] == a["user"]["display_name"]
     assert redeemed["reward"]["redeemed_at"] == clock.value
     relationship = api("GET", "/couple/overview", a)["couple"]
     assert relationship["starlight_points"] == 0
+    assert relationship["my_starlight_points"] == 0
+    assert relationship["partner_starlight_points"] == 0
     assert relationship["total_starlight_earned"] == 300
     assert relationship["pending_reward_count"] == 1
     api("POST", path + "/redeem", a, status=409)
@@ -74,8 +90,42 @@ def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     assert api("GET", "/couple/overview", a)["couple"]["pending_reward_count"] == 0
     api("POST", path + "/fulfill", a, status=409)
     result = api("GET", "/rewards", a)
-    assert result == {"starlight_points": 0, "tree_level": 2, "tree_stage_name": "晨露小苗",
-                      "next_level_points": 1500, "rewards": [fulfilled]}
+    assert result == {
+        "starlight_points": 0,
+        "shared_starlight_points": 0,
+        "my_starlight_points": 0,
+        "partner_starlight_points": 0,
+        "tree_level": 2,
+        "tree_stage_name": "晨露小苗",
+        "next_level_points": 1500,
+        "rewards": [fulfilled],
+    }
+
+    # Special reward (pool_type='shared') requires the shared co-study pool ONLY.
+    special = api("POST", "/rewards", a, {
+        "title": "周末双人电影",
+        "description": "共同星光限定",
+        "cost_points": 30,
+        "pool_type": "shared",
+    }, 201)["reward"]
+    assert special["pool_type"] == "shared"
+    # Even if A has personal points, special reward cannot be redeemed without shared co-study points.
+    sa_solo = start(a, mode="free")["id"]
+    clock.advance(60 * 60)
+    api("POST", f"/focus/{sa_solo}/finish", a)
+    assert api("GET", "/me", a)["user"]["starlight_points"] == 75
+    api("POST", f"/rewards/{special['id']}/redeem", a, status=409)
+    # Study together for 10m -> shared pool gets 10 overlap + 20 daily bonus = 30!
+    sa_co = start(a, mode="free")["id"]
+    sb_co = start(b, mode="free")["id"]
+    clock.advance(10 * 60)
+    api("POST", f"/focus/{sa_co}/finish", a)
+    api("POST", f"/focus/{sb_co}/finish", b)
+    # Now B (or A) can redeem the special reward from the shared pool without touching personal pools!
+    redeemed_special = api("POST", f"/rewards/{special['id']}/redeem", b)
+    assert redeemed_special["shared_starlight_points"] == 0
+    assert redeemed_special["my_starlight_points"] == 10  # B's personal 10 pts untouched!
+    assert api("GET", "/me", a)["user"]["starlight_points"] == 85  # A's 75 + 10 personal pts untouched!
 
 
 def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
@@ -95,20 +145,22 @@ def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
     api("PATCH", path, solo, {"title": "未配对"}, 403)
     api("PATCH", "/rewards/missing", a, {"title": "不存在"}, 404)
     for bad in ({"title": ""}, {"title": None}, {"cost_points": 9}, {"cost_points": 5001},
-                {"description": "长" * 121}, {"status": "fulfilled"}):
+                {"description": "长" * 121}, {"pool_type": "invalid"}, {"status": "fulfilled"}):
         api("PATCH", path, a, bad, 422)
 
     edited = api("PATCH", path, b, {
         "title": "  周末热奶茶  ",
         "description": "  去冰七分糖  ",
         "cost_points": 10,
+        "pool_type": "shared",
     })["reward"]
     assert edited["title"] == "周末热奶茶"
     assert edited["description"] == "去冰七分糖"
     assert edited["cost_points"] == 10
-    # Partial patch keeps untouched fields.
-    partial = api("PATCH", path, a, {"cost_points": 10})["reward"]
-    assert partial["title"] == "周末热奶茶" and partial["description"] == "去冰七分糖"
+    assert edited["pool_type"] == "shared"
+    # Partial patch keeps untouched fields and can switch pool_type back to personal.
+    partial = api("PATCH", path, a, {"cost_points": 10, "pool_type": "personal"})["reward"]
+    assert partial["title"] == "周末热奶茶" and partial["description"] == "去冰七分糖" and partial["pool_type"] == "personal"
 
     # Deleting an available reward succeeds for either partner; stranger/solo forbidden.
     disposable = api("POST", "/rewards", a, {"title": "草稿券", "cost_points": 20}, 201)["reward"]
@@ -118,10 +170,10 @@ def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
     assert api("DELETE", "/rewards/" + disposable["id"], b) == {"ok": True}
     assert [r["id"] for r in api("GET", "/rewards", a)["rewards"]] == [reward["id"]]
 
-    # Earn 10 points (2 plan check-ins * 5), redeem -> cannot edit or delete while redeemed.
+    # Earn 10 personal points for B (2 plan check-ins * 5), redeem -> cannot edit or delete while redeemed.
     for _ in range(2):
-        task = plan(a)
-        api("POST", "/plans/" + task["id"] + "/toggle", a)
+        task = plan(b)
+        api("POST", "/plans/" + task["id"] + "/toggle", b)
     api("POST", path + "/redeem", b)
     api("PATCH", path, a, {"title": "已兑换不可改"}, 409)
     api("DELETE", path, a, status=409)
@@ -131,8 +183,8 @@ def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
     api("POST", path + "/fulfill", a)
     api("PATCH", path, a, {"title": "已兑现不可改"}, 409)
     assert api("DELETE", path, b) == {"ok": True}
-    after = api("GET", "/rewards", a)
-    assert after["rewards"] == [] and after["starlight_points"] == 0
+    after = api("GET", "/rewards", b)
+    assert after["rewards"] == [] and after["my_starlight_points"] == 0 and after["shared_starlight_points"] == 0
 
     # After unbinding, former members can no longer edit or delete rewards from the old couple.
     leftover = api("POST", "/rewards", a, {"title": "解绑测试", "cost_points": 50}, 201)["reward"]
@@ -141,7 +193,7 @@ def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
     api("DELETE", "/rewards/" + leftover["id"], b, status=403)
 
 
-def test_initialize_migrates_legacy_couples_table(tmp_path, monkeypatch):
+def test_initialize_migrates_legacy_couples_table_and_splits_balance(tmp_path, monkeypatch):
     legacy = tmp_path / "legacy.db"
     monkeypatch.setattr(config, "TWINSTUDY_DB", legacy)
     with closing(sqlite3.connect(legacy)) as conn:
@@ -152,12 +204,45 @@ def test_initialize_migrates_legacy_couples_table(tmp_path, monkeypatch):
                 starlight_points INTEGER NOT NULL DEFAULT 0
             )"""
         )
+        conn.execute(
+            """CREATE TABLE users (
+                id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL, display_name TEXT NOT NULL, avatar_emoji TEXT NOT NULL,
+                study_goal TEXT NOT NULL, daily_target_minutes INTEGER NOT NULL DEFAULT 60,
+                couple_id TEXT REFERENCES couples(id), created_at REAL NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE rewards (
+                id TEXT PRIMARY KEY, couple_id TEXT NOT NULL REFERENCES couples(id),
+                creator_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, description TEXT NOT NULL,
+                cost_points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'available',
+                redeemed_by TEXT REFERENCES users(id), redeemed_at REAL, fulfilled_at REAL, created_at REAL NOT NULL
+            )"""
+        )
         conn.execute("INSERT INTO couples VALUES ('c1', 1000.0, 'active', 237)")
+        conn.execute("INSERT INTO users VALUES ('u1', 'alice', 'h', 'A', '🦊', '', 60, 'c1', 1000.0)")
+        conn.execute("INSERT INTO users VALUES ('u2', 'bob', 'h', 'B', '🐰', '', 60, 'c1', 1001.0)")
+        conn.execute("INSERT INTO rewards VALUES ('r1', 'c1', 'u1', '奶茶', '', 100, 'available', NULL, NULL, NULL, 1002.0)")
         conn.commit()
     db.initialize()
     with db.connect() as conn:
         row = conn.execute("SELECT starlight_points, total_starlight_earned FROM couples WHERE id='c1'").fetchone()
-        assert (row["starlight_points"], row["total_starlight_earned"]) == (237, 237)
+        # Shared pool starts from 0, tree XP preserved at 237!
+        assert (row["starlight_points"], row["total_starlight_earned"]) == (0, 237)
+        # Legacy balance 237 split equally (ceil(237/2)=119 each) into both users' personal pools.
+        users = {
+            r["id"]: (r["starlight_points"], r["total_starlight_earned"])
+            for r in conn.execute("SELECT id, starlight_points, total_starlight_earned FROM users")
+        }
+        assert users == {"u1": (119, 119), "u2": (119, 119)}
+        assert conn.execute("SELECT pool_type FROM rewards WHERE id='r1'").fetchone()[0] == "personal"
+        # Simulate earning new shared points and verify re-running initialize() is a strict no-op.
+        conn.execute("UPDATE couples SET starlight_points=45 WHERE id='c1'")
+    db.initialize()
+    with db.connect() as conn:
+        assert conn.execute("SELECT starlight_points FROM couples WHERE id='c1'").fetchone()[0] == 45
+        assert conn.execute("SELECT starlight_points FROM users WHERE id='u1'").fetchone()[0] == 119
 
 
 def test_tree_thresholds(api, pair):
@@ -181,26 +266,53 @@ def test_tree_thresholds(api, pair):
             assert result["next_level_points"] == next_pts
 
 
+@pytest.mark.parametrize("pool_type", ["personal", "shared"])
 @pytest.mark.parametrize("same_coupon", [True, False])
-def test_atomic_reward_redemption(api, pair, plan, race, client, same_coupon):
+def test_atomic_reward_redemption(api, pair, plan, start, clock, race, client, pool_type, same_coupon):
     a, b = pair()
-    # Give the same-coupon race enough funds (20 pts) to expose an accidental second debit.
-    for _ in range(2):
-        api("POST", "/plans/" + plan(a)["id"] + "/toggle", a)
-    if same_coupon:
+    if pool_type == "personal":
+        # Give A (and B if racing on same coupon) 10 personal points.
         for _ in range(2):
-            api("POST", "/plans/" + plan(b)["id"] + "/toggle", b)
+            api("POST", "/plans/" + plan(a)["id"] + "/toggle", a)
+        if same_coupon:
+            for _ in range(2):
+                api("POST", "/plans/" + plan(b)["id"] + "/toggle", b)
+    else:
+        # Fund shared pool via simultaneous study: 1m overlap + 20 daily bonus = 21 shared points.
+        sa, sb = start(a)["id"], start(b)["id"]
+        clock.advance(60)
+        api("POST", f"/focus/{sa}/finish", a)
+        api("POST", f"/focus/{sb}/finish", b)
+        if not same_coupon:
+            # Trim shared pool to exact 10 points so only one of two shared coupons can succeed.
+            with db.connect() as conn:
+                conn.execute("UPDATE couples SET starlight_points=10")
+        else:
+            with db.connect() as conn:
+                conn.execute("UPDATE couples SET starlight_points=20")
+
     def coupon():
-        return api("POST", "/rewards", a, {"title": "冰淇淋", "cost_points": 10}, 201)["reward"]["id"]
+        return api("POST", "/rewards", a, {"title": "冰淇淋", "cost_points": 10, "pool_type": pool_type}, 201)["reward"]["id"]
+
     first = coupon()
     second = first if same_coupon else coupon()
+
     def redeem(actor, rid):
         return client.post(f"/api/v1/rewards/{rid}/redeem",
                            headers={"Authorization": "Bearer " + actor["token"]}).status_code
-    assert sorted(race(lambda: redeem(a, first), lambda: redeem(b, second))) == [200, 409]
-    result = api("GET", "/rewards", b)
-    assert result["starlight_points"] == (10 if same_coupon else 0)
+
+    second_actor = b if (same_coupon or pool_type == "shared") else a
+    assert sorted(race(lambda: redeem(a, first), lambda: redeem(second_actor, second))) == [200, 409]
+    result = api("GET", "/rewards", a)
     assert sum(r["status"] == "redeemed" for r in result["rewards"]) == 1
+    if pool_type == "shared":
+        assert result["shared_starlight_points"] == (10 if same_coupon else 0)
+    else:
+        if same_coupon:
+            # Exactly one partner paid 10 and the loser kept their 10 personal points!
+            assert sorted([result["my_starlight_points"], result["partner_starlight_points"]]) == [0, 10]
+        else:
+            assert result["my_starlight_points"] == 0
 
 
 def test_online_backup_rotation_and_failed_snapshot(client, tmp_path):

@@ -247,9 +247,11 @@ fun ProfileSettingsScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "每日目标 ${meProfile?.dailyTargetMinutes ?: (parsedTarget ?: 120)} 分钟",
+                                text = "每日目标 ${meProfile?.dailyTargetMinutes ?: (parsedTarget ?: 120)} 分钟 · 个人星光 ${meProfile?.starlightPoints ?: 0}✨",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = TwinColors.SagePrimary
+                                color = TwinColors.SagePrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         TwinTextButton(
@@ -829,12 +831,13 @@ fun ProfileSettingsScreen(
             title = "解除双人绑定？",
             text = buildString {
                 uiState.overview?.couple?.let { couple ->
-                    append("当前可用 ${couple.starlightPoints} 星光")
+                    append("当前共同星光池 ${couple.sharedStarlightPoints} 星光")
                     couple.sharedPlanCount?.let { append("，共同计划 $it 项") }
                     couple.pendingRewardCount?.let { append("，待兑现券 $it 张") }
                     append("。\n\n")
                 }
-                append("个人计划与专注记录会保留。解绑后，双方将不再看到这段关系的共同计划、能量树、约定券和互动记录；即使重新配对，也会从零开始。")
+                val myPts = uiState.overview?.me?.profile?.starlightPoints ?: 0
+                append("你的个人星光（${myPts}✨）、个人计划与专注记录会完整保留。解绑后，双方将不再看到这段关系的共同星光池、共学树、共同计划、约定券和互动记录；即使重新配对，共同部分也会从零开始。")
             },
             confirmLabel = "解除绑定",
             dismissLabel = "保留关系",

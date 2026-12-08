@@ -199,6 +199,8 @@ fn make_remote_session(
         elapsed_seconds,
         ended_at: None,
         earned_points: 0,
+        co_study_minutes: 0,
+        shared_points_earned: 0,
         note: String::new(),
     }
 }
@@ -685,6 +687,8 @@ fn acceptance_storage_isolation_env_override_and_all_six_files_atomic() {
             study_goal: "考研".to_string(),
             daily_target_minutes: 90,
             couple_id: None,
+            starlight_points: 0,
+            total_starlight_earned: 0,
         },
     };
     store.save_auth(&auth).expect("save_auth should succeed");

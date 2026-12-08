@@ -289,11 +289,17 @@ class ApiClient(
         return RewardsResponse.fromJson(res)
     }
 
-    suspend fun createReward(title: String, description: String, costPoints: Int): RewardCoupon {
+    suspend fun createReward(
+        title: String,
+        description: String,
+        costPoints: Int,
+        poolType: String = "personal"
+    ): RewardCoupon {
         val payload = JSONObject()
             .put("title", title.trim())
             .put("description", description.trim())
             .put("cost_points", costPoints)
+            .put("pool_type", poolType)
         val res = execute("POST", "${baseUrl()}/api/v1/rewards", payload, requiresAuth = true)
         return RewardCoupon.fromJson(res.optJSONObject("reward") ?: res)
     }
@@ -302,12 +308,14 @@ class ApiClient(
         rewardId: String,
         title: String,
         description: String,
-        costPoints: Int
+        costPoints: Int,
+        poolType: String = "personal"
     ): RewardCoupon {
         val payload = JSONObject()
             .put("title", title.trim())
             .put("description", description.trim())
             .put("cost_points", costPoints)
+            .put("pool_type", poolType)
         val res = execute("PATCH", "${baseUrl()}/api/v1/rewards/${encode(rewardId)}", payload, requiresAuth = true)
         return RewardCoupon.fromJson(res.optJSONObject("reward") ?: res)
     }

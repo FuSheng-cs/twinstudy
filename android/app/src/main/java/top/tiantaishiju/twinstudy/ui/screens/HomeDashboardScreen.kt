@@ -760,7 +760,41 @@ private fun PartnerMetricSlot(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = TwinColors.SurfaceCard.copy(alpha = 0.88f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "个人星光",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = TwinColors.InkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "${slot.profile.starlightPoints}✨",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = accentColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1019,7 +1053,7 @@ private fun EnergyTreeCard(
                         color = TwinColors.AmberContainer
                     ) {
                         Text(
-                            text = "✨ ${couple.starlightPoints} 星光",
+                            text = "🤝 共同池 ${couple.sharedStarlightPoints}✨",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -1047,8 +1081,13 @@ private fun EnergyTreeCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                val coStudyHint = if (couple.todayCoStudyMinutes > 0) {
+                    " · 同频 ${couple.todayCoStudyMinutes}m"
+                } else {
+                    ""
+                }
                 Text(
-                    text = "成长值 $growthPoints/$nextPts · 今日 ${couple.todayCombinedMinutes}m",
+                    text = "成长值 $growthPoints/$nextPts · 今日 ${couple.todayCombinedMinutes}m$coStudyHint",
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFeatureSettings = "tnum"
                     ),
@@ -1059,7 +1098,7 @@ private fun EnergyTreeCard(
 
                 if (couple.coStudyBonusUnlocked) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    TwinTag(text = "同频共学加成 +20✨", tone = TwinTone.Starlight)
+                    TwinTag(text = "同频首学 +20✨ 已入池", tone = TwinTone.Starlight)
                 }
             }
         }
@@ -1559,7 +1598,7 @@ private fun PlanEditorSheetContent(
 
 private fun sampleHomeUiState(paired: Boolean = true): AppUiState {
     val me = PartnerSlotSummary(
-        profile = UserProfile("u1", "alice", "小绿", "🦊", "上岸", 120, if (paired) "c1" else null),
+        profile = UserProfile("u1", "alice", "小绿", "🦊", "上岸", 120, if (paired) "c1" else null, starlightPoints = 320, totalStarlightEarned = 560),
         todayFocusMinutes = 45,
         todayTasksDone = 2,
         todayTasksTotal = 3,
@@ -1569,7 +1608,7 @@ private fun sampleHomeUiState(paired: Boolean = true): AppUiState {
     )
     val partner = if (paired) {
         PartnerSlotSummary(
-            profile = UserProfile("u2", "bob", "小橘", "🐰", "坚持", 120, "c1"),
+            profile = UserProfile("u2", "bob", "小橘", "🐰", "坚持", 120, "c1", starlightPoints = 285, totalStarlightEarned = 490),
             todayFocusMinutes = 50,
             todayTasksDone = 1,
             todayTasksTotal = 2,
@@ -1581,7 +1620,7 @@ private fun sampleHomeUiState(paired: Boolean = true): AppUiState {
     val couple = if (paired) {
         CoupleSummary(
             id = "c1",
-            starlightPoints = 620,
+            starlightPoints = 195,
             treeLevel = 3,
             treeStageName = "向阳枝桠",
             nextLevelPoints = 5000,
@@ -1593,7 +1632,11 @@ private fun sampleHomeUiState(paired: Boolean = true): AppUiState {
             pointsToNextLevel = 2580,
             myTreeFocusMinutes = 1240,
             partnerTreeFocusMinutes = 980,
-            totalTreeFocusMinutes = 2220
+            totalTreeFocusMinutes = 2220,
+            sharedStarlightPoints = 195,
+            myStarlightPoints = 320,
+            partnerStarlightPoints = 285,
+            todayCoStudyMinutes = 35
         )
     } else null
     val tasks = listOf(

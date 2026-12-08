@@ -573,20 +573,22 @@ fun FocusRoomContent(
                                     }
                                 }
 
-                                if (isPaired) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = TwinColors.SageContainer.copy(alpha = 0.5f),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "🌱 配对共学中 · 1 分钟 = 1 星光，满 25/45/60m 享额外奖励",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TwinColors.SagePrimary,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                        )
-                                    }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = TwinColors.SageContainer.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isPaired) {
+                                            "🌱 1 分钟 = 1 个人星光（满 25/45/60m 享额外奖励）；与 Ta 同时专注，重叠时长同步入共同星光池 + 首学 +20✨"
+                                        } else {
+                                            "🌱 个人专注独立计分 · 1 分钟 = 1 个人星光，满 25/45/60m 享额外奖励"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TwinColors.SagePrimary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
@@ -966,9 +968,9 @@ fun FocusRoomContent(
                         emoji = "⏳",
                         title = "今天还没有已结算的专注",
                         description = if (isPaired) {
-                            "专注满 1 分钟即可计入今日时长并收获星光。"
+                            "专注满 1 分钟即可收获个人星光，与 Ta 同时学习还能累积共同星光池。"
                         } else {
-                            "专注满 1 分钟即可计入今日个人专注时长。"
+                            "专注满 1 分钟即可计入今日时长并收获个人星光。"
                         }
                     )
                 }
@@ -1065,7 +1067,7 @@ private fun PartnerPresenceStrip(
                     Text(text = "🪑", fontSize = 18.sp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "个人自习模式 · 时长与历史记录独立保存",
+                        text = "个人自习模式 · 时长与个人星光均独立保存",
                         style = MaterialTheme.typography.bodySmall,
                         color = TwinColors.InkSecondary,
                         modifier = Modifier.weight(1f)
@@ -1083,9 +1085,9 @@ private fun PartnerPresenceStrip(
                 else -> "已专注 $mins 分钟"
             }
             val bonusText = if (coStudyBonusUnlocked) {
-                "同频加成已解锁 +20✨"
+                "重叠时长实时计入共同池 · 今日首学 +20✨ 已解锁"
             } else {
-                "本轮满 1 分钟解锁 +20✨"
+                "重叠满 1 分钟入共同池 · 解锁首学 +20✨"
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -1370,10 +1372,29 @@ private fun SessionHistoryRow(
                 )
                 if (session.earnedPoints > 0 && completed) {
                     Text(
-                        text = "+${session.earnedPoints}✨",
+                        text = "个人 +${session.earnedPoints}✨",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = TwinColors.SagePrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                if (completed && session.sharedPointsEarned > 0) {
+                    Text(
+                        text = "共同 +${session.sharedPointsEarned}✨",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = TwinColors.AmberStarlight,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                } else if (completed && session.coStudyMinutes > 0) {
+                    Text(
+                        text = "共学 ${session.coStudyMinutes}m",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = TwinColors.CoralPartner,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1426,24 +1447,24 @@ private fun FocusCompletionSummarySheet(
         "「${result.session.subject}」本次专注 ${result.session.elapsedSeconds} 秒（满 1 分钟起计入时长与星光）"
     }
 
-    val totalEarned = result.earnedPoints + result.coStudyBonus
+    val personalEarned = result.earnedPoints
     val animatorsEnabled = !LocalInspectionMode.current && ValueAnimator.areAnimatorsEnabled()
-    val rolledPoints = remember(result.session.id, totalEarned) {
-        Animatable(if (animatorsEnabled && totalEarned > 0) 0f else totalEarned.toFloat())
+    val rolledPoints = remember(result.session.id, personalEarned) {
+        Animatable(if (animatorsEnabled && personalEarned > 0) 0f else personalEarned.toFloat())
     }
     val bannerScale = remember(result.session.id, result.leveledUp) {
         Animatable(if (animatorsEnabled && isPaired && result.leveledUp) 0.88f else 1f)
     }
 
-    LaunchedEffect(result.session.id, totalEarned, animatorsEnabled) {
-        if (animatorsEnabled && totalEarned > 0) {
+    LaunchedEffect(result.session.id, personalEarned, animatorsEnabled) {
+        if (animatorsEnabled && personalEarned > 0) {
             rolledPoints.snapTo(0f)
             rolledPoints.animateTo(
-                targetValue = totalEarned.toFloat(),
+                targetValue = personalEarned.toFloat(),
                 animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
             )
         } else {
-            rolledPoints.snapTo(totalEarned.toFloat())
+            rolledPoints.snapTo(personalEarned.toFloat())
         }
     }
 
@@ -1462,7 +1483,7 @@ private fun FocusCompletionSummarySheet(
         }
     }
 
-    val displayedTotal = rolledPoints.value.toInt().coerceIn(0, totalEarned)
+    val displayedPersonal = rolledPoints.value.toInt().coerceIn(0, personalEarned)
 
     Column(
         modifier = Modifier
@@ -1475,10 +1496,10 @@ private fun FocusCompletionSummarySheet(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(if (isPaired) TwinColors.AmberContainer else TwinColors.SageContainer),
+                .background(if (result.sharedPointsEarned > 0) TwinColors.AmberContainer else TwinColors.SageContainer),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = if (isPaired) "🌟" else "✅", fontSize = 30.sp)
+            Text(text = if (result.sharedPointsEarned > 0 || personalEarned > 0) "🌟" else "✅", fontSize = 30.sp)
         }
         Spacer(modifier = Modifier.height(12.dp))
         Text(
@@ -1558,16 +1579,90 @@ private fun FocusCompletionSummarySheet(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    SummaryStat(value = "+${displayedTotal}✨", label = "本轮总星光")
+                    SummaryStat(
+                        value = "+${displayedPersonal}✨",
+                        label = "我的个人星光",
+                        valueColor = TwinColors.SagePrimary
+                    )
                     if (result.focusBonus > 0) {
-                        SummaryStat(value = "+${result.focusBonus}✨", label = "含长专注奖励")
+                        SummaryStat(
+                            value = "+${result.focusBonus}✨",
+                            label = "含长专注奖励",
+                            valueColor = TwinColors.SagePrimary
+                        )
                     }
-                    if (result.coStudyBonus > 0) {
-                        SummaryStat(value = "+${result.coStudyBonus}✨", label = "含同频加成")
+                    if (result.sharedPointsEarned > 0) {
+                        SummaryStat(
+                            value = "+${result.sharedPointsEarned}✨",
+                            label = "共同星光池",
+                            valueColor = TwinColors.AmberStarlight
+                        )
                     }
-                    SummaryStat(value = "Lv.${result.treeLevel}", label = result.treeStageName)
+                    SummaryStat(
+                        value = "Lv.${result.treeLevel}",
+                        label = result.treeStageName,
+                        valueColor = TwinColors.InkPrimary
+                    )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+
+                if (result.sharedPointsEarned > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val detail = buildString {
+                        append("🤝 共同池 +${result.sharedPointsEarned}✨")
+                        val parts = buildList {
+                            if (result.coStudyPoints > 0) add("同频共学 ${result.coStudyPoints}✨")
+                            if (result.coStudyBonus > 0) add("每日首学 +${result.coStudyBonus}✨")
+                        }
+                        if (parts.isNotEmpty()) {
+                            append("（")
+                            append(parts.joinToString(" · "))
+                            append("）")
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TwinColors.AmberContainer,
+                        border = BorderStroke(1.dp, TwinColors.AmberStarlight.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = TwinColors.AmberStarlight,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                } else if (result.coStudyMinutes > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TwinColors.SageContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "🤝 本轮与 Ta 同频共学 ${result.coStudyMinutes} 分钟（共同星光已入账，不重复计算）",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = TwinColors.SagePrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "余额：我的 ${result.myStarlightPoints}✨ · 共同池 ${result.sharedStarlightPoints}✨",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = TwinColors.InkSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1600,7 +1695,7 @@ private fun FocusCompletionSummarySheet(
                 )
             }
         } else {
-            // Unpaired / unbound: clean personal-focus duration summary without shared-tree bars
+            // Unpaired / unbound: personal focus duration & personal starlight summary
             TwinCard(containerColor = TwinColors.SurfaceMuted) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -1608,13 +1703,20 @@ private fun FocusCompletionSummarySheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SummaryStat(
-                        value = if (mins > 0) "${mins} 分钟" else "${result.session.elapsedSeconds} 秒",
-                        label = "个人专注时长",
+                        value = "+${displayedPersonal}✨",
+                        label = "个人星光",
                         valueColor = TwinColors.SagePrimary
                     )
+                    if (result.focusBonus > 0) {
+                        SummaryStat(
+                            value = "+${result.focusBonus}✨",
+                            label = "含长专注奖励",
+                            valueColor = TwinColors.AmberStarlight
+                        )
+                    }
                     SummaryStat(
-                        value = if (result.session.isPomodoro) "番茄钟" else "自由计时",
-                        label = "专注模式",
+                        value = "${result.myStarlightPoints}✨",
+                        label = "当前余额",
                         valueColor = TwinColors.InkPrimary
                     )
                 }
@@ -1645,8 +1747,8 @@ private fun FocusCompletionSummarySheet(
 
         Spacer(modifier = Modifier.height(18.dp))
         val ctaText = when {
-            result.isAutoCompleted && activeBreak != null -> if (isPaired) "收下星光 · 去休息" else "去休息"
-            isPaired -> "收下星光"
+            result.isAutoCompleted && activeBreak != null -> "收下星光 · 去休息"
+            personalEarned > 0 || result.sharedPointsEarned > 0 -> "收下星光"
             else -> "完成"
         }
         TwinPrimaryButton(

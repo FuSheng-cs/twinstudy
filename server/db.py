@@ -17,13 +17,17 @@ CREATE TABLE IF NOT EXISTS couples (
     id TEXT PRIMARY KEY, created_at REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','unbound')),
     starlight_points INTEGER NOT NULL DEFAULT 0 CHECK(starlight_points >= 0),
-    total_starlight_earned INTEGER NOT NULL DEFAULT 0 CHECK(total_starlight_earned >= 0)
+    total_starlight_earned INTEGER NOT NULL DEFAULT 0 CHECK(total_starlight_earned >= 0),
+    co_study_total_seconds REAL NOT NULL DEFAULT 0 CHECK(co_study_total_seconds >= 0),
+    co_study_credited_minutes INTEGER NOT NULL DEFAULT 0 CHECK(co_study_credited_minutes >= 0)
 );
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL, display_name TEXT NOT NULL, avatar_emoji TEXT NOT NULL,
     study_goal TEXT NOT NULL, daily_target_minutes INTEGER NOT NULL DEFAULT 60,
-    couple_id TEXT REFERENCES couples(id), created_at REAL NOT NULL
+    couple_id TEXT REFERENCES couples(id), created_at REAL NOT NULL,
+    starlight_points INTEGER NOT NULL DEFAULT 0 CHECK(starlight_points >= 0),
+    total_starlight_earned INTEGER NOT NULL DEFAULT 0 CHECK(total_starlight_earned >= 0)
 );
 CREATE INDEX IF NOT EXISTS ix_users_couple ON users(couple_id);
 CREATE TABLE IF NOT EXISTS tokens (
@@ -57,12 +61,29 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
     status TEXT NOT NULL, started_at REAL NOT NULL, last_resumed_at REAL NOT NULL,
     accumulated_seconds INTEGER NOT NULL DEFAULT 0, ended_at REAL,
     duration_minutes INTEGER NOT NULL DEFAULT 0, earned_points INTEGER NOT NULL DEFAULT 0,
+    co_study_minutes INTEGER NOT NULL DEFAULT 0, shared_points_earned INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_focus_user ON focus_sessions(user_id)
     WHERE status IN ('running', 'paused');
 CREATE INDEX IF NOT EXISTS ix_focus_user_end ON focus_sessions(user_id,ended_at);
 CREATE INDEX IF NOT EXISTS ix_focus_user_start ON focus_sessions(user_id,started_at);
+CREATE TABLE IF NOT EXISTS focus_segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES focus_sessions(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    started_at REAL NOT NULL,
+    ended_at REAL
+);
+CREATE INDEX IF NOT EXISTS ix_focus_segments_user_time ON focus_segments(user_id,started_at,ended_at);
+CREATE INDEX IF NOT EXISTS ix_focus_segments_session ON focus_segments(session_id);
+CREATE TABLE IF NOT EXISTS couple_co_study_intervals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    couple_id TEXT NOT NULL REFERENCES couples(id),
+    start_ts REAL NOT NULL,
+    end_ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_co_study_intervals_couple ON couple_co_study_intervals(couple_id,start_ts,end_ts);
 CREATE TABLE IF NOT EXISTS couple_daily_bonuses (
     couple_id TEXT NOT NULL REFERENCES couples(id), date TEXT NOT NULL,
     awarded_at REAL NOT NULL, PRIMARY KEY(couple_id,date)
@@ -78,7 +99,9 @@ CREATE INDEX IF NOT EXISTS ix_nudges_couple_time ON nudges(couple_id,created_at)
 CREATE TABLE IF NOT EXISTS rewards (
     id TEXT PRIMARY KEY, couple_id TEXT NOT NULL REFERENCES couples(id),
     creator_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, description TEXT NOT NULL,
-    cost_points INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'available',
+    cost_points INTEGER NOT NULL,
+    pool_type TEXT NOT NULL DEFAULT 'personal' CHECK(pool_type IN ('personal','shared')),
+    status TEXT NOT NULL DEFAULT 'available',
     redeemed_by TEXT REFERENCES users(id), redeemed_at REAL, fulfilled_at REAL, created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_rewards_couple_time ON rewards(couple_id,created_at);
@@ -111,13 +134,94 @@ def connect():
 
 def initialize():
     with connect() as conn:
+        existing_tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        existing_couple_cols = (
+            {row["name"] for row in conn.execute("PRAGMA table_info(couples)")}
+            if "couples" in existing_tables
+            else set()
+        )
+        was_pre_dual_pool = (
+            "couples" in existing_tables
+            and "co_study_credited_minutes" not in existing_couple_cols
+        )
+
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(couples)")}
-        if "total_starlight_earned" not in columns:
+
+        conn.execute("BEGIN IMMEDIATE")
+        couple_cols = {row["name"] for row in conn.execute("PRAGMA table_info(couples)")}
+        if "total_starlight_earned" not in couple_cols:
             conn.execute(
                 "ALTER TABLE couples ADD COLUMN total_starlight_earned INTEGER NOT NULL DEFAULT 0"
             )
             conn.execute("UPDATE couples SET total_starlight_earned=starlight_points")
+        if "co_study_total_seconds" not in couple_cols:
+            conn.execute(
+                "ALTER TABLE couples ADD COLUMN co_study_total_seconds REAL NOT NULL DEFAULT 0"
+            )
+        if "co_study_credited_minutes" not in couple_cols:
+            conn.execute(
+                "ALTER TABLE couples ADD COLUMN co_study_credited_minutes INTEGER NOT NULL DEFAULT 0"
+            )
+
+        user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+        if "starlight_points" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN starlight_points INTEGER NOT NULL DEFAULT 0"
+            )
+        if "total_starlight_earned" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN total_starlight_earned INTEGER NOT NULL DEFAULT 0"
+            )
+
+        focus_cols = {row["name"] for row in conn.execute("PRAGMA table_info(focus_sessions)")}
+        if "co_study_minutes" not in focus_cols:
+            conn.execute(
+                "ALTER TABLE focus_sessions ADD COLUMN co_study_minutes INTEGER NOT NULL DEFAULT 0"
+            )
+        if "shared_points_earned" not in focus_cols:
+            conn.execute(
+                "ALTER TABLE focus_sessions ADD COLUMN shared_points_earned INTEGER NOT NULL DEFAULT 0"
+            )
+
+        reward_cols = {row["name"] for row in conn.execute("PRAGMA table_info(rewards)")}
+        if "pool_type" not in reward_cols:
+            conn.execute(
+                "ALTER TABLE rewards ADD COLUMN pool_type TEXT NOT NULL DEFAULT 'personal'"
+            )
+
+        if was_pre_dual_pool:
+            # One-time migration: split each active couple's legacy starlight_points evenly
+            # into both partners' personal pools, reset shared pool to 0, preserve tree XP.
+            legacy_couples = conn.execute(
+                "SELECT id, starlight_points FROM couples WHERE status='active' AND starlight_points>0"
+            ).fetchall()
+            for row in legacy_couples:
+                cid = row["id"]
+                balance = row["starlight_points"]
+                members = [
+                    u["id"]
+                    for u in conn.execute(
+                        "SELECT id FROM users WHERE couple_id=? ORDER BY created_at, id",
+                        (cid,),
+                    )
+                ]
+                if len(members) >= 2:
+                    share = (balance + 1) // 2
+                    for uid in members:
+                        conn.execute(
+                            """UPDATE users SET starlight_points=starlight_points+?,
+                               total_starlight_earned=total_starlight_earned+? WHERE id=?""",
+                            (share, share, uid),
+                        )
+                elif len(members) == 1:
+                    conn.execute(
+                        """UPDATE users SET starlight_points=starlight_points+?,
+                           total_starlight_earned=total_starlight_earned+? WHERE id=?""",
+                        (balance, balance, members[0]),
+                    )
+                conn.execute("UPDATE couples SET starlight_points=0 WHERE id=?", (cid,))
 
 
 def connection(request: Request):
@@ -208,20 +312,74 @@ def tree_stage(earned: int) -> tuple[int, str, int, int]:
     return level, stage_name, current_min, TREE[level][0]
 
 
-def growth(conn, couple_id):
-    row = conn.execute("SELECT * FROM couples WHERE id=? AND status='active'", (couple_id,)).fetchone()
-    earned = row["total_starlight_earned"] if row else 0
-    level, stage_name, _, next_points = tree_stage(earned)
-    return {"starlight_points": row["starlight_points"] if row else 0, "tree_level": level,
-            "tree_stage_name": stage_name, "next_level_points": next_points}
+def user_points(conn, user_id) -> int:
+    if not user_id:
+        return 0
+    row = conn.execute("SELECT starlight_points FROM users WHERE id=?", (user_id,)).fetchone()
+    return row["starlight_points"] if row else 0
 
 
-def adjust_points(conn, couple_id, delta):
+def adjust_user_points(conn, user_id, delta):
+    if not user_id or not delta:
+        return
+    conn.execute(
+        """UPDATE users SET starlight_points=MAX(0,starlight_points+?),
+           total_starlight_earned=MAX(0,total_starlight_earned+?) WHERE id=?""",
+        (delta, delta, user_id),
+    )
+
+
+def adjust_tree_growth(conn, couple_id, delta):
+    if not couple_id or not delta:
+        return
+    conn.execute(
+        "UPDATE couples SET total_starlight_earned=MAX(0,total_starlight_earned+?) WHERE id=?",
+        (delta, couple_id),
+    )
+
+
+def adjust_shared_points(conn, couple_id, delta):
+    if not couple_id or not delta:
+        return
     conn.execute(
         """UPDATE couples SET starlight_points=MAX(0,starlight_points+?),
            total_starlight_earned=MAX(0,total_starlight_earned+?) WHERE id=?""",
         (delta, delta, couple_id),
     )
+
+
+def adjust_points(conn, couple_id, delta):
+    adjust_shared_points(conn, couple_id, delta)
+
+
+def growth(conn, couple_id):
+    row = conn.execute("SELECT * FROM couples WHERE id=? AND status='active'", (couple_id,)).fetchone()
+    earned = row["total_starlight_earned"] if row else 0
+    shared = row["starlight_points"] if row else 0
+    level, stage_name, _, next_points = tree_stage(earned)
+    return {
+        "starlight_points": shared,
+        "shared_starlight_points": shared,
+        "tree_level": level,
+        "tree_stage_name": stage_name,
+        "next_level_points": next_points,
+    }
+
+
+def today_co_study_minutes(conn, couple_id, day) -> int:
+    if not couple_id:
+        return 0
+    lower, upper = day_bounds(day)
+    rows = conn.execute(
+        """SELECT start_ts, end_ts FROM couple_co_study_intervals
+           WHERE couple_id=? AND end_ts>? AND start_ts<?""",
+        (couple_id, lower, upper),
+    ).fetchall()
+    total_sec = sum(
+        max(0.0, min(r["end_ts"], upper) - max(r["start_ts"], lower))
+        for r in rows
+    )
+    return int(total_sec + 1e-6) // 60
 
 
 def tree_details(conn, couple_id, user_id=None, partner_id=None):

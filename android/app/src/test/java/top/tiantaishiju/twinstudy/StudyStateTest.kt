@@ -23,6 +23,7 @@ import top.tiantaishiju.twinstudy.data.PomodoroBreakState
 import top.tiantaishiju.twinstudy.data.RewardCatalog
 import top.tiantaishiju.twinstudy.data.RewardCoupon
 import top.tiantaishiju.twinstudy.data.RewardFilter
+import top.tiantaishiju.twinstudy.data.RewardPoolFilter
 import top.tiantaishiju.twinstudy.data.TreeSyncSnapshot
 import top.tiantaishiju.twinstudy.data.TreeVisualCue
 import top.tiantaishiju.twinstudy.data.TwinFeedbackEngine
@@ -156,16 +157,19 @@ class StudyStateTest {
 
     @Test
     fun rewardCatalogPrioritizesRedeemedThenAvailableThenFulfilled() {
-        val fulfilled = RewardCoupon("r_f", "c", "u1", "A", "电影", "", 150, "fulfilled", "u2", "B", 200.0, 210.0, 300.0)
-        val availOld = RewardCoupon("r_a1", "c", "u1", "A", "奶茶", "", 80, "available", null, null, null, null, 100.0)
-        val availNew = RewardCoupon("r_a2", "c", "u2", "B", "散步", "", 50, "available", null, null, null, null, 400.0)
-        val redeemed = RewardCoupon("r_r", "c", "u1", "A", "请吃饭", "", 500, "redeemed", "u2", "B", 250.0, null, 150.0)
+        val fulfilled = RewardCoupon("r_f", "c", "u1", "A", "电影", "", 150, "fulfilled", "u2", "B", 200.0, 210.0, 300.0, "shared")
+        val availOld = RewardCoupon("r_a1", "c", "u1", "A", "奶茶", "", 80, "available", null, null, null, null, 100.0, "personal")
+        val availNew = RewardCoupon("r_a2", "c", "u2", "B", "散步", "", 50, "available", null, null, null, null, 400.0, "shared")
+        val redeemed = RewardCoupon("r_r", "c", "u1", "A", "请吃饭", "", 500, "redeemed", "u2", "B", 250.0, null, 150.0, "personal")
 
         val all = RewardCatalog.filterAndSort(listOf(fulfilled, availOld, availNew, redeemed), RewardFilter.ALL)
         assertEquals(listOf("r_r", "r_a2", "r_a1", "r_f"), all.map { it.id })
         assertEquals(listOf("r_a2", "r_a1"), RewardCatalog.filterAndSort(all, RewardFilter.AVAILABLE).map { it.id })
         assertEquals(listOf("r_r"), RewardCatalog.filterAndSort(all, RewardFilter.REDEEMED).map { it.id })
         assertEquals(listOf("r_f"), RewardCatalog.filterAndSort(all, RewardFilter.FULFILLED).map { it.id })
+
+        assertEquals(listOf("r_r", "r_a1"), RewardCatalog.filterByPool(all, RewardPoolFilter.PERSONAL).map { it.id })
+        assertEquals(listOf("r_a2", "r_f"), RewardCatalog.filterByPool(all, RewardPoolFilter.SHARED).map { it.id })
     }
 
     @Test

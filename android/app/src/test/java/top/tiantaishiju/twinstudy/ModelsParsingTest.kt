@@ -386,4 +386,145 @@ class ModelsParsingTest {
         assertEquals(32030, annualRingFinish.totalStarlightEarned)
         assertEquals(15, annualRingFinish.focusBonus)
     }
+
+    @Test
+    fun parseDualPersonalAndSharedCoStudyPools() {
+        val overview = CoupleOverview.fromJson(
+            JSONObject(
+                """
+                {
+                  "date": "2026-12-08",
+                  "me": {
+                    "profile": {
+                      "id": "u_1", "username": "alice", "display_name": "小绿",
+                      "avatar_emoji": "🦊", "study_goal": "", "daily_target_minutes": 120,
+                      "couple_id": "c_1", "starlight_points": 180, "total_starlight_earned": 240
+                    },
+                    "today_focus_minutes": 45, "today_tasks_done": 2, "today_tasks_total": 3,
+                    "streak_days": 5, "active_focus": null, "live_status_text": "等待开始学习"
+                  },
+                  "partner": {
+                    "profile": {
+                      "id": "u_2", "username": "bob", "display_name": "小橘",
+                      "avatar_emoji": "🐰", "study_goal": "", "daily_target_minutes": 120,
+                      "couple_id": "c_1", "starlight_points": 95, "total_starlight_earned": 150
+                    },
+                    "today_focus_minutes": 30, "today_tasks_done": 1, "today_tasks_total": 2,
+                    "streak_days": 4, "active_focus": null, "live_status_text": "等待开始学习"
+                  },
+                  "couple": {
+                    "id": "c_1",
+                    "starlight_points": 65,
+                    "shared_starlight_points": 65,
+                    "my_starlight_points": 180,
+                    "partner_starlight_points": 95,
+                    "tree_level": 2,
+                    "tree_stage_name": "晨露小苗",
+                    "next_level_points": 1500,
+                    "paired_days": 6,
+                    "today_combined_minutes": 75,
+                    "today_co_study_minutes": 25,
+                    "total_co_study_minutes": 45,
+                    "co_study_bonus_unlocked": true,
+                    "total_starlight_earned": 455
+                  },
+                  "unread_nudges": [],
+                  "daily_card": {
+                    "date": "2026-12-08",
+                    "headline": "同桌共学日报",
+                    "my_minutes": 45,
+                    "partner_minutes": 30,
+                    "combined_minutes": 75,
+                    "co_study_minutes": 25,
+                    "my_tasks_done": 2,
+                    "partner_tasks_done": 1,
+                    "highlight_text": "今天累计专注 75 分钟，并肩同频共学 25 分钟 ✨"
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(180, overview.me.profile.starlightPoints)
+        assertEquals(240, overview.me.profile.totalStarlightEarned)
+        assertEquals(95, overview.partner!!.profile.starlightPoints)
+        assertEquals(65, overview.couple!!.sharedStarlightPoints)
+        assertEquals(180, overview.couple!!.myStarlightPoints)
+        assertEquals(95, overview.couple!!.partnerStarlightPoints)
+        assertEquals(25, overview.couple!!.todayCoStudyMinutes)
+        assertEquals(45, overview.couple!!.totalCoStudyMinutes)
+        assertEquals(25, overview.dailyCard!!.coStudyMinutes)
+
+        val finish = FinishFocusResult.fromJson(
+            JSONObject(
+                """
+                {
+                  "session": {
+                    "id": "f_co", "user_id": "u_1", "subject": "高数", "mode": "pomodoro",
+                    "planned_minutes": 25, "status": "completed", "elapsed_seconds": 1500,
+                    "earned_points": 30, "co_study_minutes": 25, "shared_points_earned": 45
+                  },
+                  "earned_points": 30,
+                  "focus_bonus": 5,
+                  "co_study_minutes": 25,
+                  "co_study_points": 25,
+                  "co_study_bonus": 20,
+                  "shared_points_earned": 45,
+                  "my_starlight_points": 210,
+                  "shared_starlight_points": 110,
+                  "starlight_points": 110,
+                  "tree_level": 2,
+                  "tree_stage_name": "晨露小苗",
+                  "previous_tree_level": 2,
+                  "leveled_up": false,
+                  "next_level_points": 1500,
+                  "total_starlight_earned": 530
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(25, finish.session.coStudyMinutes)
+        assertEquals(45, finish.session.sharedPointsEarned)
+        assertEquals(25, finish.coStudyMinutes)
+        assertEquals(25, finish.coStudyPoints)
+        assertEquals(20, finish.coStudyBonus)
+        assertEquals(45, finish.sharedPointsEarned)
+        assertEquals(210, finish.myStarlightPoints)
+        assertEquals(110, finish.sharedStarlightPoints)
+
+        val rewards = RewardsResponse.fromJson(
+            JSONObject(
+                """
+                {
+                  "starlight_points": 110,
+                  "shared_starlight_points": 110,
+                  "my_starlight_points": 210,
+                  "partner_starlight_points": 95,
+                  "tree_level": 2,
+                  "tree_stage_name": "晨露小苗",
+                  "next_level_points": 1500,
+                  "rewards": [
+                    {
+                      "id": "r_personal", "couple_id": "c_1", "creator_id": "u_1", "creator_name": "小绿",
+                      "title": "奶茶", "description": "", "cost_points": 120, "pool_type": "personal",
+                      "status": "available", "redeemed_by": null, "redeemed_by_name": null,
+                      "redeemed_at": null, "fulfilled_at": null, "created_at": 100.0
+                    },
+                    {
+                      "id": "r_shared", "couple_id": "c_1", "creator_id": "u_2", "creator_name": "小橘",
+                      "title": "双人电影", "description": "", "cost_points": 100, "pool_type": "shared",
+                      "status": "available", "redeemed_by": null, "redeemed_by_name": null,
+                      "redeemed_at": null, "fulfilled_at": null, "created_at": 101.0
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(210, rewards.myStarlightPoints)
+        assertEquals(95, rewards.partnerStarlightPoints)
+        assertEquals(110, rewards.sharedStarlightPoints)
+        assertTrue(rewards.rewards[0].isPersonalPool)
+        assertFalse(rewards.rewards[0].isSharedPool)
+        assertTrue(rewards.rewards[1].isSharedPool)
+    }
 }

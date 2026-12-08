@@ -273,6 +273,8 @@ mod tests {
                 study_goal: "考研".to_string(),
                 daily_target_minutes: 120,
                 couple_id: None,
+                starlight_points: 0,
+                total_starlight_earned: 0,
             },
         };
         store.save_auth(&auth).unwrap();

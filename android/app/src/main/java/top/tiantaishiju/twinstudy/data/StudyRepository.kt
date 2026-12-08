@@ -856,9 +856,8 @@ class StudyRepository(context: Context) {
             val (_, _, pointsDelta) = api.togglePlan(task.id, !task.myCompleted)
             val msg = if (!task.myCompleted) {
                 when {
-                    pointsDelta > 0 -> "打卡完成！星光 +$pointsDelta ✨"
-                    _uiState.value.overview?.couple != null -> "打卡完成！（今日计划星光已达上限）"
-                    else -> "打卡完成！"
+                    pointsDelta > 0 -> "打卡完成！个人星光 +$pointsDelta ✨"
+                    else -> "打卡完成！（今日计划星光已达上限）"
                 }
             } else {
                 "已取消今日打卡"
@@ -1119,12 +1118,18 @@ class StudyRepository(context: Context) {
         }
     }
 
-    suspend fun createReward(title: String, description: String, costPoints: Int): Result<Unit> {
+    suspend fun createReward(
+        title: String,
+        description: String,
+        costPoints: Int,
+        poolType: String = "personal"
+    ): Result<Unit> {
         _uiState.update { it.copy(isInteractBusy = true) }
         return try {
-            api.createReward(title, description, costPoints)
+            api.createReward(title, description, costPoints, poolType)
+            val label = if (poolType == "shared") "特殊约定券（共同池）" else "普通约定券（个人积分）"
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "新约定奖励券已上架 🎟️")
+                it.copy(isInteractBusy = false, snackbarMessage = "新${label}已上架 🎟️")
             }
             refreshNudgesAndRewards()
             Result.success(Unit)
@@ -1140,11 +1145,12 @@ class StudyRepository(context: Context) {
         rewardId: String,
         title: String,
         description: String,
-        costPoints: Int
+        costPoints: Int,
+        poolType: String = "personal"
     ): Result<Unit> {
         _uiState.update { it.copy(isInteractBusy = true) }
         return try {
-            api.updateReward(rewardId, title, description, costPoints)
+            api.updateReward(rewardId, title, description, costPoints, poolType)
             _uiState.update {
                 it.copy(isInteractBusy = false, snackbarMessage = "已更新约定「$title」")
             }
@@ -1152,7 +1158,7 @@ class StudyRepository(context: Context) {
             Result.success(Unit)
         } catch (e: ApiException) {
             val message = if (isUnsupportedRewardMutation(e)) {
-                "当前服务端暂不支持修改约定券，请升级服务端至 v1.3.0"
+                "当前服务端暂不支持修改约定券，请升级服务端"
             } else {
                 e.message
             }
@@ -1200,8 +1206,13 @@ class StudyRepository(context: Context) {
         _uiState.update { it.copy(isInteractBusy = true) }
         try {
             api.redeemReward(reward.id)
+            val msg = if (reward.isSharedPool) {
+                "已用共同星光兑换特殊约定「${reward.title}」🎉"
+            } else {
+                "已用个人星光兑换约定「${reward.title}」🎉"
+            }
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "已收下约定「${reward.title}」，快和 Ta 一起兑现吧 🎉")
+                it.copy(isInteractBusy = false, snackbarMessage = msg)
             }
             refreshNudgesAndRewards()
             refreshOverviewAndPlans(showSpinner = false)

@@ -213,26 +213,26 @@ def main() -> int:
             200,
             "toggle shared plan A",
         )
-        assert t1["task"]["my_completed"] is True and t1["points_delta"] == 10
+        assert t1["task"]["my_completed"] is True and t1["points_delta"] == 5 and t1["my_starlight_points"] == 5
         t2 = assert_status(
             client.post(f"/api/v1/plans/{shared_plan['id']}/toggle", headers=hdr_b, json={}),
             200,
             "toggle shared plan B",
         )
         assert t2["task"]["my_completed"] is True and t2["task"]["partner_completed"] is True
-        assert t2["points_delta"] == 10
+        assert t2["points_delta"] == 5 and t2["my_starlight_points"] == 5 and t2["shared_starlight_points"] == 0
         t3 = assert_status(
             client.post(f"/api/v1/plans/{personal_plan_a['id']}/toggle", headers=hdr_a, json={}),
             200,
             "toggle personal plan A",
         )
-        assert t3["points_delta"] == 10 and t3["starlight_points"] == 30
+        assert t3["points_delta"] == 5 and t3["my_starlight_points"] == 10 and t3["shared_starlight_points"] == 0
         assert_status(
             client.delete(f"/api/v1/plans/{personal_plan_a['id']}", headers=hdr_b),
             403,
             "B cannot delete A personal plan",
         )
-        print("[7/13] Shared & personal plans + check-ins + permissions verified (+30 starlight)")
+        print("[7/13] Shared & personal plans + independent personal pools verified (A=10, B=5, shared=0)")
 
         # 8. Focus heartbeat (pause/resume/tick) & live partner presence
         paused = assert_status(
@@ -346,8 +346,9 @@ def main() -> int:
             "finish focus A",
         )
         assert fin_a["session"]["status"] == "completed"
-        assert fin_a["earned_points"] >= 5, fin_a
-        assert fin_a["co_study_bonus"] == 15, fin_a
+        assert fin_a["earned_points"] >= 1, fin_a
+        assert fin_a["co_study_points"] >= 1 and fin_a["co_study_bonus"] == 20, fin_a
+        assert fin_a["shared_points_earned"] == fin_a["co_study_points"] + 20, fin_a
 
         fin_b = assert_status(
             client.post(
@@ -359,8 +360,9 @@ def main() -> int:
             "finish focus B",
         )
         assert fin_b["session"]["status"] == "completed"
-        assert fin_b["earned_points"] >= 5, fin_b
+        assert fin_b["earned_points"] >= 1, fin_b
         assert fin_b["co_study_bonus"] == 0, fin_b
+        assert fin_b["co_study_points"] == 0, fin_b
 
         hist_a = assert_status(
             client.get("/api/v1/focus/history?days=7", headers=hdr_a),
@@ -370,9 +372,9 @@ def main() -> int:
         today_bucket = next(d for d in hist_a["days"] if d["date"] == today_str)
         assert today_bucket["my_minutes"] >= 1 and today_bucket["partner_minutes"] >= 1
         print(
-            f"        Focus finish & co-study bonus verified "
-            f"(A=+{fin_a['earned_points']}+{fin_a['co_study_bonus']}, "
-            f"B=+{fin_b['earned_points']}, total_starlight={fin_b['starlight_points']})"
+            f"        Focus finish & co-study shared pool verified "
+            f"(A_personal={fin_a['my_starlight_points']}, B_personal={fin_b['my_starlight_points']}, "
+            f"shared_pool={fin_b['shared_starlight_points']})"
         )
 
         # 11. Focus abandon + overview verification
@@ -401,37 +403,67 @@ def main() -> int:
         assert ov["daily_card"]["combined_minutes"] >= 2
         print("[11/13] Focus abandon & paired overview/daily_card verified")
 
-        # 12. Reward coupon create / redeem / fulfill
+        # 12. Reward coupon create / redeem / fulfill (both ordinary personal & special shared pools)
+        personal_reward = assert_status(
+            client.post(
+                "/api/v1/rewards",
+                headers=hdr_a,
+                json={
+                    "title": f"普通奖励_{run_id}",
+                    "description": "personal pool coupon",
+                    "cost_points": 10,
+                    "pool_type": "personal",
+                },
+            ),
+            201,
+            "create personal reward",
+        )["reward"]
+        # B only has ~6 personal points so B cannot redeem the 10-point ordinary reward.
+        assert_status(
+            client.post(f"/api/v1/rewards/{personal_reward['id']}/redeem", headers=hdr_b),
+            409,
+            "B insufficient personal pool",
+        )
+        redeemed_p = assert_status(
+            client.post(f"/api/v1/rewards/{personal_reward['id']}/redeem", headers=hdr_a),
+            200,
+            "A redeems personal reward",
+        )
+        assert redeemed_p["my_starlight_points"] == fin_a["my_starlight_points"] - 10
+        assert redeemed_p["shared_starlight_points"] == fin_b["shared_starlight_points"]
+
         reward = assert_status(
             client.post(
                 "/api/v1/rewards",
                 headers=hdr_a,
                 json={
-                    "title": f"奶茶奖励_{run_id}",
-                    "description": "live test coupon",
+                    "title": f"特殊共同奖励_{run_id}",
+                    "description": "shared co-study pool coupon",
                     "cost_points": 20,
+                    "pool_type": "shared",
                 },
             ),
             201,
-            "create reward",
+            "create shared reward",
         )["reward"]
         redeemed = assert_status(
             client.post(f"/api/v1/rewards/{reward['id']}/redeem", headers=hdr_b),
             200,
-            "redeem reward",
+            "redeem shared reward",
         )
         assert redeemed["reward"]["status"] == "redeemed"
-        assert redeemed["starlight_points"] == fin_b["starlight_points"] - 20
+        assert redeemed["shared_starlight_points"] == fin_b["shared_starlight_points"] - 20
+        assert redeemed["my_starlight_points"] == fin_b["my_starlight_points"]
 
         fulfilled = assert_status(
             client.post(f"/api/v1/rewards/{reward['id']}/fulfill", headers=hdr_a),
             200,
-            "fulfill reward",
+            "fulfill shared reward",
         )["reward"]
         assert fulfilled["status"] == "fulfilled"
         rewards_list = assert_status(client.get("/api/v1/rewards", headers=hdr_a), 200, "list rewards")
         assert any(r["id"] == reward["id"] and r["status"] == "fulfilled" for r in rewards_list["rewards"])
-        print("[12/13] Reward coupon create/redeem/fulfill verified")
+        print("[12/13] Ordinary (personal) & special (shared) reward create/redeem/fulfill verified")
 
         # 13. Cleanup: delete plans, unbind couple, logout tokens
         assert_status(client.delete(f"/api/v1/plans/{shared_plan['id']}", headers=hdr_a), 200, "delete shared plan")

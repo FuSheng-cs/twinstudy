@@ -34,12 +34,102 @@ class Finish(Model):
     note: str = ""
 
 
+def session_limit_seconds(row) -> int:
+    return (row["planned_minutes"] if row["mode"] == "pomodoro" else 240) * 60
+
+
 def elapsed(row, now):
     seconds = row["accumulated_seconds"]
     if row["status"] == "running":
         seconds += max(0, int(now - row["last_resumed_at"]))
-    limit = row["planned_minutes"] if row["mode"] == "pomodoro" else 240
-    return max(0, min(seconds, limit * 60))
+    return max(0, min(seconds, session_limit_seconds(row)))
+
+
+def merge_intervals(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    cleaned = sorted((s, e) for s, e in intervals if e > s + 1e-9)
+    if not cleaned:
+        return []
+    merged = [cleaned[0]]
+    for s, e in cleaned[1:]:
+        prev_s, prev_e = merged[-1]
+        if s <= prev_e + 1e-6:
+            merged[-1] = (prev_s, max(prev_e, e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def intersect_intervals(
+    first: list[tuple[float, float]],
+    second: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    a = merge_intervals(first)
+    b = merge_intervals(second)
+    i = j = 0
+    out: list[tuple[float, float]] = []
+    while i < len(a) and j < len(b):
+        start = max(a[i][0], b[j][0])
+        end = min(a[i][1], b[j][1])
+        if end > start + 1e-9:
+            out.append((start, end))
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
+def clip_intervals(
+    intervals: list[tuple[float, float]],
+    lower: float,
+    upper: float,
+) -> list[tuple[float, float]]:
+    out = []
+    for s, e in intervals:
+        cs, ce = max(s, lower), min(e, upper)
+        if ce > cs + 1e-9:
+            out.append((cs, ce))
+    return out
+
+
+def close_open_segment(conn, row, now):
+    cap = session_limit_seconds(row)
+    remaining = max(0, cap - row["accumulated_seconds"])
+    seg_end = min(now, row["last_resumed_at"] + remaining)
+    conn.execute(
+        "UPDATE focus_segments SET ended_at=MAX(started_at, ?) WHERE session_id=? AND ended_at IS NULL",
+        (seg_end, row["id"]),
+    )
+
+
+def session_active_intervals(conn, row, now) -> list[tuple[float, float]]:
+    cap = float(session_limit_seconds(row))
+    segs = conn.execute(
+        "SELECT started_at, ended_at FROM focus_segments WHERE session_id=? ORDER BY id",
+        (row["id"],),
+    ).fetchall()
+    if not segs:
+        dur = float(elapsed(row, now))
+        if dur <= 0:
+            return []
+        end_ts = row["ended_at"] if row["ended_at"] is not None else now
+        if row["started_at"] + dur <= end_ts + 1e-6:
+            return [(row["started_at"], row["started_at"] + dur)]
+        return [(max(0.0, end_ts - dur), end_ts)]
+    out: list[tuple[float, float]] = []
+    used = 0.0
+    for seg in segs:
+        s = seg["started_at"]
+        e = seg["ended_at"] if seg["ended_at"] is not None else now
+        if e <= s + 1e-9:
+            continue
+        allow = cap - used
+        if allow <= 1e-9:
+            break
+        clamped_e = min(e, s + allow)
+        out.append((s, clamped_e))
+        used += clamped_e - s
+    return merge_intervals(out)
 
 
 def view(row, now):
@@ -110,6 +200,10 @@ def start(data: Start, conn: Conn, me: Me):
             (sid, me["id"], me["couple_id"], data.plan_id, data.subject, data.mode,
              data.planned_minutes, now, now),
         )
+        conn.execute(
+            "INSERT INTO focus_segments(session_id,user_id,started_at,ended_at) VALUES (?,?,?,NULL)",
+            (sid, me["id"], now),
+        )
     except sqlite3.IntegrityError as exc:
         if exc.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_UNIQUE:
             raise
@@ -125,6 +219,7 @@ def heartbeat(session_id: str, data: Heartbeat, conn: Conn, me: Me):
     if data.action == "pause":
         if row["status"] != "running":
             raise HTTPException(409, "本次专注已暂停")
+        close_open_segment(conn, row, now)
         conn.execute("UPDATE focus_sessions SET status='paused',accumulated_seconds=? WHERE id=?",
                      (elapsed(row, now), session_id))
     elif data.action == "resume":
@@ -132,6 +227,10 @@ def heartbeat(session_id: str, data: Heartbeat, conn: Conn, me: Me):
             raise HTTPException(409, "本次专注正在进行")
         conn.execute("UPDATE focus_sessions SET status='running',last_resumed_at=? WHERE id=?",
                      (now, session_id))
+        conn.execute(
+            "INSERT INTO focus_segments(session_id,user_id,started_at,ended_at) VALUES (?,?,?,NULL)",
+            (session_id, me["id"], now),
+        )
     other = db.partner(conn, me)
     return {"session": view(owned(conn, me, session_id), now),
             "partner_active": active(conn, other["id"], now) if other else None}
@@ -150,21 +249,85 @@ def focus_duration_bonus(minutes: int) -> int:
     return 0
 
 
-def daily_bonus(conn, cid, partner_id, now):
-    day = db.local_date(now)
-    lower, upper = db.day_bounds(day)
-    qualified = conn.execute(
-        """SELECT 1 FROM focus_sessions WHERE user_id=? AND status='completed'
-           AND duration_minutes>=1 AND ended_at>=? AND ended_at<? LIMIT 1""",
-        (partner_id, lower, upper),
+def settle_co_study_overlap(conn, cid, row, partner_id, now) -> tuple[int, int, int]:
+    """Compute real-time simultaneous study overlap with partner and credit deduplicated shared pool points.
+
+    Returns (session_co_study_minutes, overlap_points_awarded, daily_bonus_awarded).
+    """
+    couple_row = conn.execute(
+        """SELECT created_at, co_study_total_seconds, co_study_credited_minutes
+           FROM couples WHERE id=? AND status='active'""",
+        (cid,),
     ).fetchone()
-    if not qualified:
-        session = active(conn, partner_id, now)
-        if not session or session["elapsed_seconds"] < 60 or not lower <= session["started_at"] < upper:
-            return 0
-    inserted = conn.execute("INSERT OR IGNORE INTO couple_daily_bonuses VALUES (?,?,?)",
-                            (cid, day.isoformat(), now))
-    return CO_STUDY_DAILY_BONUS * inserted.rowcount
+    if couple_row is None:
+        return 0, 0, 0
+
+    paired_since = couple_row["created_at"]
+    my_intervals = clip_intervals(session_active_intervals(conn, row, now), paired_since, float("inf"))
+    if not my_intervals:
+        return 0, 0, 0
+
+    min_start, max_end = my_intervals[0][0], my_intervals[-1][1]
+    partner_rows = conn.execute(
+        """SELECT * FROM focus_sessions
+           WHERE user_id=? AND (status IN ('running','paused') OR (status='completed' AND duration_minutes>=1))
+             AND started_at<? AND (ended_at IS NULL OR ended_at>?)""",
+        (partner_id, max_end, min_start),
+    ).fetchall()
+    partner_intervals: list[tuple[float, float]] = []
+    for p_row in partner_rows:
+        partner_intervals.extend(
+            clip_intervals(session_active_intervals(conn, p_row, now), paired_since, float("inf"))
+        )
+    if not partner_intervals:
+        return 0, 0, 0
+
+    overlaps = intersect_intervals(my_intervals, partner_intervals)
+    session_overlap_seconds = sum(e - s for s, e in overlaps)
+    session_co_study_minutes = int(session_overlap_seconds + 1e-6) // 60
+    if session_overlap_seconds + 1e-6 < 60.0:
+        return 0, 0, 0
+
+    ov_min, ov_max = overlaps[0][0], overlaps[-1][1]
+    existing = conn.execute(
+        """SELECT id, start_ts, end_ts FROM couple_co_study_intervals
+           WHERE couple_id=? AND end_ts>=? AND start_ts<=?""",
+        (cid, ov_min - 1e-6, ov_max + 1e-6),
+    ).fetchall()
+    old_len = sum(r["end_ts"] - r["start_ts"] for r in existing)
+    merged = merge_intervals([(r["start_ts"], r["end_ts"]) for r in existing] + overlaps)
+    new_len = sum(e - s for s, e in merged)
+    delta_seconds = max(0.0, new_len - old_len)
+
+    overlap_points = 0
+    if delta_seconds > 1e-6:
+        if existing:
+            placeholders = ",".join("?" for _ in existing)
+            conn.execute(
+                f"DELETE FROM couple_co_study_intervals WHERE id IN ({placeholders})",
+                [r["id"] for r in existing],
+            )
+        conn.executemany(
+            "INSERT INTO couple_co_study_intervals(couple_id,start_ts,end_ts) VALUES (?,?,?)",
+            [(cid, s, e) for s, e in merged],
+        )
+        new_total_seconds = couple_row["co_study_total_seconds"] + delta_seconds
+        new_credited_minutes = int(new_total_seconds + 1e-6) // 60
+        overlap_points = max(0, new_credited_minutes - couple_row["co_study_credited_minutes"])
+        conn.execute(
+            "UPDATE couples SET co_study_total_seconds=?, co_study_credited_minutes=? WHERE id=?",
+            (new_total_seconds, new_credited_minutes, cid),
+        )
+
+    daily_bonus = 0
+    if overlap_points > 0:
+        day = db.local_date(now)
+        inserted = conn.execute(
+            "INSERT OR IGNORE INTO couple_daily_bonuses VALUES (?,?,?)",
+            (cid, day.isoformat(), now),
+        )
+        daily_bonus = CO_STUDY_DAILY_BONUS * inserted.rowcount
+    return session_co_study_minutes, overlap_points, daily_bonus
 
 
 @router.post("/{session_id}/finish")
@@ -172,26 +335,51 @@ def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
     row = owned(conn, me, session_id)
     ongoing(row)
     now = db.now()
+    close_open_segment(conn, row, now)
     seconds = elapsed(row, now)
     minutes = seconds // 60
     other = db.partner(conn, me)
     paired = bool(me["couple_id"] and other)
-    before_level = db.growth(conn, me["couple_id"])["tree_level"] if paired else 1
-    duration_bonus = focus_duration_bonus(minutes) if (minutes and paired) else 0
-    earned = (minutes + duration_bonus) if (minutes and paired) else 0
-    bonus = daily_bonus(conn, me["couple_id"], other["id"], now) if earned else 0
-    session_couple_id = me["couple_id"] if earned > 0 else row["couple_id"]
+    cid = me["couple_id"] if paired else None
+    before_level = db.growth(conn, cid)["tree_level"] if paired else 1
+
+    # Personal pool: always earns points when >= 1 minute (independent of pairing).
+    duration_bonus = focus_duration_bonus(minutes) if minutes else 0
+    earned = (minutes + duration_bonus) if minutes else 0
+    if earned > 0:
+        db.adjust_user_points(conn, me["id"], earned)
+
+    # Shared pool: ONLY earns when paired AND real simultaneous overlap >= 1 minute.
+    co_study_minutes = 0
+    co_study_points = 0
+    co_study_bonus = 0
+    if paired and minutes > 0:
+        co_study_minutes, co_study_points, co_study_bonus = settle_co_study_overlap(
+            conn, cid, row, other["id"], now
+        )
+    shared_points_earned = co_study_points + co_study_bonus
+
+    session_couple_id = cid if (paired and minutes > 0) else row["couple_id"]
     conn.execute(
         """UPDATE focus_sessions SET status='completed',couple_id=?,accumulated_seconds=?,ended_at=?,
-           duration_minutes=?,earned_points=?,note=? WHERE id=?""",
-        (session_couple_id, seconds, now, minutes, earned, data.note if data else "", session_id),
+           duration_minutes=?,earned_points=?,co_study_minutes=?,shared_points_earned=?,note=?
+           WHERE id=?""",
+        (session_couple_id, seconds, now, minutes, earned, co_study_minutes, shared_points_earned,
+         data.note if data else "", session_id),
     )
+
+    my_balance = db.user_points(conn, me["id"])
     if not paired:
         return {
             "session": view(owned(conn, me, session_id), now),
             "earned_points": earned,
-            "focus_bonus": 0,
-            "co_study_bonus": bonus,
+            "focus_bonus": duration_bonus,
+            "co_study_minutes": 0,
+            "co_study_points": 0,
+            "co_study_bonus": 0,
+            "shared_points_earned": 0,
+            "my_starlight_points": my_balance,
+            "shared_starlight_points": 0,
             "starlight_points": 0,
             "tree_level": 1,
             "tree_stage_name": db.TREE[0][1],
@@ -200,18 +388,29 @@ def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
             "next_level_points": db.TREE[1][0],
             "total_starlight_earned": 0,
         }
-    db.adjust_points(conn, me["couple_id"], earned + bonus)
-    growth = db.growth(conn, me["couple_id"])
+
+    # Tree growth accumulates both personal output during pairing and shared co-study gains.
+    if earned > 0:
+        db.adjust_tree_growth(conn, cid, earned)
+    if shared_points_earned > 0:
+        db.adjust_shared_points(conn, cid, shared_points_earned)
+
+    growth = db.growth(conn, cid)
     earned_row = conn.execute(
         "SELECT total_starlight_earned FROM couples WHERE id=? AND status='active'",
-        (me["couple_id"],),
+        (cid,),
     ).fetchone()
     total_earned = earned_row["total_starlight_earned"] if earned_row else 0
     return {
         "session": view(owned(conn, me, session_id), now),
         "earned_points": earned,
         "focus_bonus": duration_bonus,
-        "co_study_bonus": bonus,
+        "co_study_minutes": co_study_minutes,
+        "co_study_points": co_study_points,
+        "co_study_bonus": co_study_bonus,
+        "shared_points_earned": shared_points_earned,
+        "my_starlight_points": my_balance,
+        "shared_starlight_points": growth["shared_starlight_points"],
         "starlight_points": growth["starlight_points"],
         "tree_level": growth["tree_level"],
         "tree_stage_name": growth["tree_stage_name"],
@@ -227,6 +426,7 @@ def abandon(session_id: str, conn: Conn, me: Me):
     row = owned(conn, me, session_id)
     ongoing(row)
     now = db.now()
+    close_open_segment(conn, row, now)
     conn.execute("UPDATE focus_sessions SET status='abandoned',accumulated_seconds=?,ended_at=? WHERE id=?",
                  (elapsed(row, now), now, session_id))
     return {"session": view(owned(conn, me, session_id), now)}
