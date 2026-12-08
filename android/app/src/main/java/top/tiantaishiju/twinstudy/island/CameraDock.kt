@@ -56,3 +56,47 @@ data class CameraDock(val xOffset: Int, val top: Int, val height: Int, val gap: 
         }
     }
 }
+
+internal object IslandLayoutMath {
+    const val STATUS_BAR_LIP_DP = 8f
+    const val PANEL_GAP_DP = 8f
+
+    /**
+     * Compact touch height for the collapsed Dynamic Island.
+     * - When the pill sits inside the status bar (safeBelowPx > 0), SystemUI's StatusBar window
+     *   sits above TYPE_APPLICATION_OVERLAY and consumes touches in [0..statusBarBottom]. Keep
+     *   only a minimal lower lip below the status bar so the capsule remains tappable without
+     *   blocking top-bar controls in underlying apps.
+     * - When the pill already sits below the status bar (safeBelowPx <= 0, e.g. no cutout),
+     *   match the visual pill height directly with zero invisible overhang below it.
+     */
+    fun computeCompactTouchHeightPx(
+        compactHeightPx: Int,
+        safeBelowPx: Int,
+        density: Float
+    ): Int {
+        val safeCompact = compactHeightPx.coerceAtLeast(1)
+        if (safeBelowPx <= 0) return safeCompact
+        val lipPx = (STATUS_BAR_LIP_DP * density.coerceAtLeast(1f)).roundToInt()
+        return maxOf(safeCompact, safeBelowPx + lipPx)
+    }
+
+    fun computePanelTopPx(
+        compactHeightPx: Int,
+        safeBelowPx: Int,
+        density: Float
+    ): Int {
+        val gapPx = (PANEL_GAP_DP * density.coerceAtLeast(1f)).roundToInt()
+        return maxOf(compactHeightPx.coerceAtLeast(0), safeBelowPx.coerceAtLeast(0)) + gapPx
+    }
+
+    /**
+     * Returns true once a collapsing island spring has settled at compact phase and the wide
+     * window envelope must shrink back, regardless of whether the running-status dot is pulsing.
+     */
+    fun shouldCloseEnvelope(
+        expanded: Boolean,
+        motionDone: Boolean,
+        phase: Float
+    ): Boolean = !expanded && motionDone && phase <= 0.001f
+}

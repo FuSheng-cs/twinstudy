@@ -1,5 +1,13 @@
 # 变更记录
 
+## 2.4.1 · 2026-12-08
+
+- **修复 Android 灵动岛下方区域无法点击问题（`v2.4.1`）**：
+  - **修复收起后透明展开窗常驻拦截点击**：`FocusIslandView` 在专注/休息/预览计时进行中收起灵动岛时，呼吸光点动画（`shouldPulse`）此前导致帧回调永远无法进入收口分支，使 `setEnvelope(false)` 不被执行，悬浮窗持续停留在展开态宽尺寸（`336dp × ~190dp`）并静默吞掉下方所有点击；现将收口判定（`IslandLayoutMath.shouldCloseEnvelope`）独立于光点脉冲执行，并在 `FloatingIslandController` 显式同步收起态窗口高度，收起后即时缩回紧凑胶囊边界。
+  - **收紧收起态下缘与防误触**：将居中挖孔机型的状态栏下缘可点区从 `16dp–20.6dp` 收紧至 `8dp`（不再侵入常规应用顶部搜索栏/标签栏，且与展开卡片 `panelY` 零重叠），无挖孔回退场景保持与视觉胶囊等高（`0dp` 多余外溢）；为胶囊头部补齐滑动容差取消（下滑不再误触发）与展开态悬浮窗空白边距点击收起。
+  - **全端版本同步与发布**：同步 Android（`versionCode = 13`、`versionName = "2.4.1"`）、Python 项目（`pyproject.toml`）、服务端健康检查版本（`server/config.py`）与 Windows 桌面端（`desktop/Cargo.toml`）至 `2.4.1`，完成 GitHub Release `v2.4.1` 双端交付（服务端无接口与表结构变更，生产服务端保持 `2.4.0` 运行无需迁移）。
+  - **涉及模块**：`android/`（`island/CameraDock.kt`、`island/FocusIslandView.kt`、`island/FloatingIslandController.kt`、`IslandPlatformTest.kt`、`app/build.gradle`）、`pyproject.toml`、`server/config.py`、`tests/test_e2e_sync.py`、`desktop/Cargo.toml`、`desktop/Cargo.lock` 与 `docs/releases/2.4.1.md`。 [版本记录](docs/releases/2.4.1.md)
+
 ## 2.4.0 · 2026-12-08
 
 - **双人独立个人积分池、实时同频共同积分池与普通/特殊商品分池兑换（`v2.4.0`）**：

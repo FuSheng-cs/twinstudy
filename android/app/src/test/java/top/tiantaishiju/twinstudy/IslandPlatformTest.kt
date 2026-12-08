@@ -1,6 +1,7 @@
 package top.tiantaishiju.twinstudy
 
 import top.tiantaishiju.twinstudy.island.CameraDock
+import top.tiantaishiju.twinstudy.island.IslandLayoutMath
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -212,6 +213,40 @@ class IslandPlatformTest {
         assertEquals("🌿 深度长休", IslandFormatter.subText(longBreak))
         assertTrue(IslandFormatter.contentTitle(longBreak).contains("深度长休"))
         assertTrue(IslandFormatter.contentText(longBreak).contains("15 分钟"))
+    }
+
+    @Test
+    fun compactTouchHeightAvoidsOverhangAndNeverOverlapsPanel() {
+        // vivo X100 punch-hole (1260x2800 @ 3.5x, bar=120, dock.top=31, height=88, safeBelow=89)
+        val x100Compact = IslandLayoutMath.computeCompactTouchHeightPx(compactHeightPx = 88, safeBelowPx = 89, density = 3.5f)
+        val x100PanelY = IslandLayoutMath.computePanelTopPx(compactHeightPx = 88, safeBelowPx = 89, density = 3.5f)
+        assertEquals(89 + 28, x100Compact) // exactly 8dp lower lip below status bar (was ~20.6dp)
+        assertTrue(x100Compact <= x100PanelY)
+
+        // Honor 400 Pro pill (density=3.0, bar=132, dock.top=20, height=75, safeBelow=112)
+        val honorCompact = IslandLayoutMath.computeCompactTouchHeightPx(compactHeightPx = 75, safeBelowPx = 112, density = 3.0f)
+        val honorPanelY = IslandLayoutMath.computePanelTopPx(compactHeightPx = 75, safeBelowPx = 112, density = 3.0f)
+        assertEquals(112 + 24, honorCompact)
+        assertTrue(honorCompact <= honorPanelY)
+
+        // Fallback without cutout (pill already below status bar, safeBelow=0): zero invisible overhang
+        val fallbackCompact = IslandLayoutMath.computeCompactTouchHeightPx(compactHeightPx = 84, safeBelowPx = 0, density = 3.0f)
+        val fallbackPanelY = IslandLayoutMath.computePanelTopPx(compactHeightPx = 84, safeBelowPx = 0, density = 3.0f)
+        assertEquals(84, fallbackCompact)
+        assertTrue(fallbackCompact < fallbackPanelY)
+
+        // Pill already extending past status bar: never add extra overhang past visual pill
+        val exposedCompact = IslandLayoutMath.computeCompactTouchHeightPx(compactHeightPx = 90, safeBelowPx = 10, density = 3.0f)
+        assertEquals(90, exposedCompact)
+    }
+
+    @Test
+    fun envelopeClosesImmediatelyOnceCollapseMotionSettles() {
+        assertTrue(IslandLayoutMath.shouldCloseEnvelope(expanded = false, motionDone = true, phase = 0f))
+        assertTrue(IslandLayoutMath.shouldCloseEnvelope(expanded = false, motionDone = true, phase = -0.001f))
+        assertFalse(IslandLayoutMath.shouldCloseEnvelope(expanded = false, motionDone = false, phase = 0f))
+        assertFalse(IslandLayoutMath.shouldCloseEnvelope(expanded = false, motionDone = true, phase = 0.04f))
+        assertFalse(IslandLayoutMath.shouldCloseEnvelope(expanded = true, motionDone = true, phase = 0f))
     }
 
     @Test

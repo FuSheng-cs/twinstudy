@@ -95,7 +95,7 @@ class FloatingIslandController(
             }
         }
         val lp = WindowManager.LayoutParams(
-            view.compactWidth, WindowManager.LayoutParams.WRAP_CONTENT,
+            view.compactWidth, view.compactSpace,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -131,7 +131,10 @@ class FloatingIslandController(
         val metrics = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics else null
         val width = metrics?.bounds?.width() ?: dm.widthPixels
         val bar = if (Build.VERSION.SDK_INT >= 30) {
-            metrics!!.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            maxOf(
+                metrics!!.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top,
+                metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()).top
+            )
         } else {
             @Suppress("DEPRECATION")
             view.rootWindowInsets?.stableInsetTop ?: (24 * dm.density).toInt()
@@ -140,9 +143,11 @@ class FloatingIslandController(
         val y = dock?.top ?: IslandFormatter.computeFloatingTopY(preset, bar, dm.density, vendor)
         view.configure(dock, width, bar - y)
         val w = if (view.needsWideWindow) view.panelWidth else view.compactWidth
+        val h = if (view.needsWideWindow) WindowManager.LayoutParams.WRAP_CONTENT else view.compactSpace
         val x = if (view.needsWideWindow) 0 else dock?.xOffset ?: 0
-        if (lp.width == w && lp.x == x && lp.y == y) return
+        if (lp.width == w && lp.height == h && lp.x == x && lp.y == y) return
         lp.width = w
+        lp.height = h
         lp.x = x
         lp.y = y
         if (view.isAttachedToWindow) wm.updateViewLayout(view, lp)

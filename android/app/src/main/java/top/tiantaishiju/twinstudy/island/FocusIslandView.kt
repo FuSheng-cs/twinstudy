@@ -17,6 +17,7 @@ import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -127,7 +128,12 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
 
     private val compactHeight get() = dock?.height ?: px(28)
     val compactWidth get() = dock?.width ?: fallbackWidth
-    val compactSpace get() = max(px(46), safeBelow + px(16))
+    val compactSpace
+        get() = IslandLayoutMath.computeCompactTouchHeightPx(
+            compactHeightPx = compactHeight,
+            safeBelowPx = safeBelow,
+            density = resources.displayMetrics.density
+        )
     val panelWidth get() = wideWidth
     val needsWideWindow get() = envelopeOpen
 
@@ -143,6 +149,12 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
 
             val motionDone = stepMainSpring(dt)
             val pressDone = stepPressSpring(dt)
+            if (IslandLayoutMath.shouldCloseEnvelope(expanded, motionDone, phase)) {
+                phase = 0f
+                velocity = 0f
+                setEnvelope(false)
+            }
+
             val shouldPulse = isRunning && !expanded && phase <= 0.05f && ValueAnimator.areAnimatorsEnabled()
             if (shouldPulse) {
                 pulseRadians = ((pulseRadians + dt * 2.6f) % (2.0 * PI).toFloat())
@@ -155,11 +167,6 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
                 scheduleFrame()
             } else {
                 lastFrameNanos = 0L
-                if (!expanded && phase <= 0.001f) {
-                    phase = 0f
-                    velocity = 0f
-                    setEnvelope(false)
-                }
             }
         }
     }
@@ -170,19 +177,43 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         clipToPadding = false
 
         headButton.isFocusable = true
-        headButton.setOnTouchListener { _, event ->
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        var downX = 0f
+        var downY = 0f
+        var trackingTap = false
+        headButton.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    trackingTap = true
                     setPressTarget(0.93f)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (trackingTap) {
+                        val dx = event.x - downX
+                        val dy = event.y - downY
+                        val inside = event.x >= -touchSlop && event.x <= v.width + touchSlop &&
+                            event.y >= -touchSlop && event.y <= v.height + touchSlop
+                        if (!inside || (dx * dx + dy * dy) > touchSlop * touchSlop) {
+                            trackingTap = false
+                            setPressTarget(1f)
+                        }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     setPressTarget(1f)
-                    expand(!expanded)
-                    performClick()
+                    if (trackingTap) {
+                        trackingTap = false
+                        expand(!expanded)
+                        v.performClick()
+                    }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    trackingTap = false
                     setPressTarget(1f)
                     true
                 }
@@ -418,7 +449,14 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         } else {
             pendingOpenAfterResize = false
             targetPhase = 0f
-            scheduleFrame()
+            if (phase <= 0.001f && abs(velocity) < 0.008f) {
+                phase = 0f
+                velocity = 0f
+                setEnvelope(false)
+                applyVisualPhase()
+            } else {
+                scheduleFrame()
+            }
         }
     }
 
@@ -501,8 +539,8 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
     private fun setEnvelope(wide: Boolean) {
         if (envelopeOpen == wide) return
         envelopeOpen = wide
-        onEnvelope(wide)
         requestLayout()
+        onEnvelope(wide)
     }
 
     private fun resetExpansion() {
@@ -549,7 +587,11 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
         setMeasuredDimension(w, resolveSize(desired, heightMeasureSpec))
     }
 
-    private fun panelY() = max(compactHeight, safeBelow) + px(6)
+    private fun panelY() = IslandLayoutMath.computePanelTopPx(
+        compactHeightPx = compactHeight,
+        safeBelowPx = safeBelow,
+        density = resources.displayMetrics.density
+    )
 
     private fun headLeft(w: Int): Int {
         val offset = if (overlay && w <= compactWidth) 0 else dock?.xOffset ?: 0
@@ -704,7 +746,9 @@ internal class FocusIslandView(context: Context) : FrameLayout(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_OUTSIDE && expanded) {
+        if (expanded && (event.actionMasked == MotionEvent.ACTION_OUTSIDE ||
+                (overlay && event.actionMasked == MotionEvent.ACTION_DOWN))
+        ) {
             expand(false)
             return true
         }
