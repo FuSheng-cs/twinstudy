@@ -21,6 +21,7 @@ use twinstudy_desktop::models::{
     FocusMode, FocusSessionDto, FocusStateDto, FontStyle, LocalSettings, PendingFocusSettlement,
     SettlementAction, ThemeId, ToastKind, ToastMessage, TodoItem, UpdatePlanRequest,
 };
+use twinstudy_desktop::single_instance::{self, AcquireOutcome, SingleInstanceGuard};
 use twinstudy_desktop::sound::{self, ChimeKind};
 use twinstudy_desktop::storage::StorageStore;
 use twinstudy_desktop::timer::{shanghai_today, PomodoroBreakCycle, PomodoroEngine};
@@ -298,12 +299,13 @@ mod win32 {
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsIconic, IsZoomed,
-        LoadImageW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
-        ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LWA_ALPHA, SM_CXICON,
-        SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_SETICON, WS_EX_LAYERED,
+        BringWindowToTop, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+        IsIconic, IsZoomed, LoadImageW, SendMessageW, SetForegroundWindow,
+        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+        HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED,
+        LWA_ALPHA, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_SETICON,
+        WS_EX_LAYERED,
     };
 
     pub fn has_layered_style(hwnd_raw: isize) -> bool {
@@ -542,6 +544,7 @@ mod win32 {
                 SW_SHOW
             };
             let _ = ShowWindow(hwnd, cmd);
+            let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
         }
     }
@@ -919,6 +922,7 @@ struct TwinStudyApp {
     ticker_spawned: bool,
     startup_synced: bool,
     next_repaint_at: Option<Instant>,
+    single_instance: Option<SingleInstanceGuard>,
     host: Option<WindowHost>,
 }
 
@@ -934,6 +938,7 @@ impl TwinStudyApp {
         res_rx: mpsc::Receiver<NetResult>,
         hwnd_raw: Arc<AtomicIsize>,
         stop_flag: Arc<AtomicBool>,
+        single_instance: Option<SingleInstanceGuard>,
     ) -> Self {
         let settings = {
             let guard = shared.lock().expect("shared lock");
@@ -956,6 +961,7 @@ impl TwinStudyApp {
             ticker_spawned: false,
             startup_synced: false,
             next_repaint_at: None,
+            single_instance,
             host: None,
         }
     }
@@ -2245,6 +2251,13 @@ impl ApplicationHandler<UserWakeEvent> for TwinStudyApp {
                 );
             }
 
+            if let Some(guard) = self.single_instance.as_mut() {
+                let wake_proxy = self.event_proxy.clone();
+                guard.start_wake_listener(move || {
+                    let _ = wake_proxy.send_event(UserWakeEvent::ShowWindow);
+                });
+            }
+
             window.request_redraw();
 
             self.host = Some(WindowHost {
@@ -2287,12 +2300,17 @@ impl ApplicationHandler<UserWakeEvent> for TwinStudyApp {
                 event_loop.exit();
             }
             UserWakeEvent::ShowWindow => {
-                {
+                let always_on_top = {
                     let mut guard = self.shared.lock().expect("shared lock");
                     guard.hidden_to_tray = false;
-                }
+                    guard.state.last_mini_hover_ms = Utc::now().timestamp_millis();
+                    guard.state.settings.always_on_top
+                };
                 let hwnd = self.hwnd_raw.load(Ordering::Relaxed);
                 win32::show_and_focus(hwnd);
+                if always_on_top {
+                    win32::apply_always_on_top(hwnd, true);
+                }
                 if let Some(host) = &mut self.host {
                     host.last_phys_size = (0, 0);
                     host.resize_retry_count = 0;
@@ -2427,6 +2445,23 @@ impl ApplicationHandler<UserWakeEvent> for TwinStudyApp {
             }
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(host) = &mut self.host {
+            if host.pending_geometry_save.take().is_some() {
+                if let Ok(guard) = self.shared.lock() {
+                    let _ = guard.store.save_geometry(&guard.state.geometry);
+                }
+            }
+        }
+        self.stop_flag.store(true, Ordering::Relaxed);
+        // Drop WindowHost (including TrayController) while the Win32 loop is tearing down
+        // so Shell_NotifyIconW(NIM_DELETE) removes the tray icon immediately.
+        self.host = None;
+        if let Some(guard) = self.single_instance.as_mut() {
+            guard.shutdown();
         }
     }
 }
@@ -3420,6 +3455,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let fallback = std::env::temp_dir().join("TwinStudyDesktop");
         StorageStore::with_dir(fallback)
     });
+    let _ = std::fs::create_dir_all(store.root_dir());
+
+    let single_instance_guard = match single_instance::acquire_or_notify(store.root_dir()) {
+        AcquireOutcome::Primary(guard) => guard,
+        AcquireOutcome::SecondaryNotified => return Ok(()),
+    };
 
     let mut settings = store.load_settings();
     let today = shanghai_today();
@@ -3537,6 +3578,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         res_rx,
         Arc::clone(&hwnd_raw),
         Arc::clone(&stop_flag),
+        Some(single_instance_guard),
     );
 
     event_loop.run_app(&mut app)?;

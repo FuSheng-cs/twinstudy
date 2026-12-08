@@ -2,6 +2,12 @@
 
 ## 待发布
 
+- **修复 Windows 桌面端重复启动导致进程与托盘图标越来越多的问题**：
+  - **单实例互斥锁与跨进程唤醒（`desktop/src/single_instance.rs`）**：按数据目录（默认 `%APPDATA%\TwinStudyDesktop`，支持 `TWINSTUDY_DESKTOP_DIR` 隔离）创建 Win32 命名互斥量（`CreateMutexW`）与自动重置唤醒事件（`CreateEventW`）；当程序已在后台托盘运行时再次启动，新进程会通过 `AllowSetForegroundWindow` + `SetEvent` 唤醒并置前已有窗口（自动解除托盘隐藏与迷你胶囊收缩状态）并在 ~45ms 内干净退出，不再产生重复进程、重复托盘图标或本地状态文件并发写入。
+  - **退出时立即清理托盘图标**：在 `ApplicationHandler::exiting` 中主动释放 `WindowHost` / `TrayController` 与单实例监听线程，确保退出时托盘图标即时移除不残留。
+  - **验证方法**：`cargo test`（48 passed，含 2 项 `single_instance` 单测）+ Windows 11 实机连跑 3 轮「关闭隐藏到托盘 → 重复启动」与干净退出重入验证全部通过。
+  - **涉及模块**：`desktop/Cargo.toml`、`desktop/src/lib.rs`、`desktop/src/single_instance.rs`、`desktop/src/main.rs`。
+
 - **品牌升级为「同桌 Deskmate」、重绘书桌几何 Logo 与商业化 README**：
   - **统一对外品牌名**：将用户可见产品名从「双影共学 · TwinStudy」升级为 **「同桌 Deskmate」**（口号：「隔着屏幕，也做彼此的同桌。」），保留 Android 包名、仓库名、本地数据目录与服务端路径 `/twinstudy`，确保老版本可直接覆盖升级且无损保留数据。
   - **全新极简几何书桌 Logo**：由单一几何源（`tools/brand/generate_brand_assets.py`）统一输出 `docs/brand/`（SVG 图标/图形标、512px PNG、亮/暗色 README 横幅、1280×640 社交预览图）、Windows 多分辨率 `desktop/assets/deskmate.ico`（16–48px 32 位 DIB + 64–256px PNG）及 Android 自适应图标三层（`ic_launcher_fg.xml` / `ic_launcher_bg.xml` / `ic_launcher_mono.xml`）、登录页品牌图与状态栏单色剪影。

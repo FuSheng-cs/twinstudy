@@ -4,5 +4,6 @@ pub mod timer;
 pub mod storage;
 pub mod api;
 pub mod sound;
+pub mod single_instance;
 pub mod tray;
 pub mod ui;
