@@ -1047,7 +1047,7 @@ impl TwinStudyApp {
                         Ok(h) if h.ok && h.db_ok => {
                             guard.state.health_status = Some(format!(
                                 "连接正常 · v{} ({server_url})",
-                                if h.version.is_empty() { "2.2.0" } else { &h.version }
+                                if h.version.is_empty() { "2.3.0" } else { &h.version }
                             ));
                         }
                         Ok(h) => {

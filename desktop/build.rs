@@ -19,7 +19,7 @@ fn main() {
         panic!("Missing Windows icon file: {}", ico_path.display());
     }
 
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.2.0".to_string());
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.3.0".to_string());
     let nums: Vec<u16> = version
         .split('.')
         .filter_map(|p| p.parse::<u16>().ok())

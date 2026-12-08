@@ -1,18 +1,15 @@
 # 变更记录
 
-## 待发布
+## 2.3.0 · 2026-12-08
 
-- **修复 Windows 桌面端重复启动导致进程与托盘图标越来越多的问题**：
-  - **单实例互斥锁与跨进程唤醒（`desktop/src/single_instance.rs`）**：按数据目录（默认 `%APPDATA%\TwinStudyDesktop`，支持 `TWINSTUDY_DESKTOP_DIR` 隔离）创建 Win32 命名互斥量（`CreateMutexW`）与自动重置唤醒事件（`CreateEventW`）；当程序已在后台托盘运行时再次启动，新进程会通过 `AllowSetForegroundWindow` + `SetEvent` 唤醒并置前已有窗口（自动解除托盘隐藏与迷你胶囊收缩状态）并在 ~45ms 内干净退出，不再产生重复进程、重复托盘图标或本地状态文件并发写入。
-  - **退出时立即清理托盘图标**：在 `ApplicationHandler::exiting` 中主动释放 `WindowHost` / `TrayController` 与单实例监听线程，确保退出时托盘图标即时移除不残留。
-  - **验证方法**：`cargo test`（48 passed，含 2 项 `single_instance` 单测）+ Windows 11 实机连跑 3 轮「关闭隐藏到托盘 → 重复启动」与干净退出重入验证全部通过。
-  - **涉及模块**：`desktop/Cargo.toml`、`desktop/src/lib.rs`、`desktop/src/single_instance.rs`、`desktop/src/main.rs`。
-
-- **品牌升级为「同桌 Deskmate」、重绘书桌几何 Logo 与商业化 README**：
-  - **统一对外品牌名**：将用户可见产品名从「双影共学 · TwinStudy」升级为 **「同桌 Deskmate」**（口号：「隔着屏幕，也做彼此的同桌。」），保留 Android 包名、仓库名、本地数据目录与服务端路径 `/twinstudy`，确保老版本可直接覆盖升级且无损保留数据。
-  - **全新极简几何书桌 Logo**：由单一几何源（`tools/brand/generate_brand_assets.py`）统一输出 `docs/brand/`（SVG 图标/图形标、512px PNG、亮/暗色 README 横幅、1280×640 社交预览图）、Windows 多分辨率 `desktop/assets/deskmate.ico`（16–48px 32 位 DIB + 64–256px PNG）及 Android 自适应图标三层（`ic_launcher_fg.xml` / `ic_launcher_bg.xml` / `ic_launcher_mono.xml`）、登录页品牌图与状态栏单色剪影。
-  - **端侧与文档同步**：更新 Android 应用名/登录页/首页/设置/通知与灵动岛文案（`AppUpdates` 兼容优先匹配 `Deskmate-v*.apk` 并回退 `TwinStudy-v*.apk`）、Windows 窗口标题/托盘/PE 版本信息/主题文案、服务端标题与日报抬头；重写商业化产品风 `README.md` 并附桌面端实机预览图。
-  - **涉及模块**：`tools/brand/`、`docs/brand/`、`docs/screenshots/`、`README.md`、`AGENTS.md`、`android/`、`desktop/`、`server/`。
+- **品牌升级为「同桌 Deskmate」、全新书桌几何 Logo、桌面端深色/书卷主题与单实例防重复修复（`v2.3.0`）**：
+  - **品牌与视觉体系升级**：对外品牌名正式升级为 **「同桌 Deskmate」**（口号：「隔着屏幕，也做彼此的同桌。」），保留 Android 包名（`top.tiantaishiju.twinstudy`）、仓库名、数据目录与服务路径 `/twinstudy`，老版本可直接覆盖升级、无损保留全部历史数据。
+  - **全新书桌几何 Logo 与品牌套件**：由单一几何源（`tools/brand/generate_brand_assets.py`）统一生成 `docs/brand/`（SVG 图标/图形标、512px PNG、亮/暗色 README 横幅、1280×640 社交预览图）、Windows 多分辨率 `desktop/assets/deskmate.ico`（16–48px 32 位 DIB + 64–256px PNG，内嵌至 `.exe` PE 资源与系统托盘）及 Android 三层自适应图标（`ic_launcher_fg.xml` / `ic_launcher_bg.xml` / `ic_launcher_mono.xml`）、登录页矢量标与状态栏单色剪影。
+  - **Windows 11 桌面端单实例防重复与托盘清理**：新增按数据目录隔离的 Win32 命名互斥量与跨进程唤醒事件（`desktop/src/single_instance.rs`），在后台托盘常驻时再次启动会在 ~45ms 内唤醒并置前已有窗口、不再叠加进程或托盘图标；退出时主动释放 `TrayController` 即时清理托盘图标。
+  - **桌面端新增护眼暗色与书卷排版主题**：内置主题扩展至 8 套（新增 **深夜墨韵**护眼暗色与 Win11 DWM 暗色联动、**素纸书墨**书卷浅色），字体扩展至 4 套（新增 **书韵宋**），设置内提供实时排版预览条；同步重写商业化产品风 `README.md`。
+  - **Android 端更新器与文案同步**：应用名更新为「同桌」，同步登录页/首页/设置/通知与灵动岛文案；`AppUpdates` 优先匹配 `Deskmate-v*.apk` 并向下兼容 `TwinStudy-v*.apk`（本次 Release 同步提供双命名同签名安装包以兼容 `v2.2.0` 及之前版本内建更新）。
+  - **全端版本同步与上线**：同步 `server/config.py`、`pyproject.toml`、`android/app/build.gradle`（`versionCode = 11`、`versionName = "2.3.0"`）与 `desktop/Cargo.toml` 为 `2.3.0`，完成生产服务端升级与 GitHub Release `v2.3.0` 双端交付。
+  - **涉及模块**：`tools/brand/`、`docs/brand/`、`docs/screenshots/`、`README.md`、`AGENTS.md`、`android/`、`desktop/`、`server/`、`tests/` 与 `docs/releases/2.3.0.md`。 [版本记录](docs/releases/2.3.0.md)
 
 ## 2.2.0 · 2026-12-06
 
