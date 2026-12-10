@@ -1,5 +1,13 @@
 # 变更记录
 
+## 2.5.1 · 2026-12-10
+
+- **奖励券入口整合至互动页 & 暖心互动视觉全面升级（`v2.5.1`）**：
+  - **入口整合与 4 栏底栏回归**：恢复 `共学 | 自习室 | 互动 | 我的` 经典 4 栏底栏（「互动」角标聚合未读轻拍与待兑现券数）；在「暖心互动」中新增「约定奖励券」主入口卡（展示三池星光余额、货架/券夹数量与待兑现提示），支持一键进入独立全屏「兑换货架」或直达「已兑券夹」，二级奖励页配备顶栏返回箭头并隐藏底栏以释放展示空间。
+  - **暖心互动页面重设计**：升级「同桌共学日报」明信片（双人头像徽章 + `双人专注 / 同频共学 / 今日打卡` 三栏指标卡 + 连续火苗胶囊）；将「轻拍一下 Ta」4 项预设重构为对称 2×2 彩色快捷卡片网格并优化自定义消息输入区；升级「互动时间线」未读圆点、双方头像色阶、左侧竖条回应气泡与已读/待查收状态。
+  - **全端版本同步与发布**：同步 Android（`versionCode = 15`、`versionName = "2.5.1"`）、Python 项目（`pyproject.toml`）、服务端健康检查版本（`server/config.py`）与 Windows 桌面端（`desktop/Cargo.toml`）至 `2.5.1`，完成 Android 15 模拟器 `360dp @ 1.0x / 1.3x` 视觉核验与 GitHub Release `v2.5.1` 双端签名交付（服务端无接口与表结构变更，生产服务端保持 `v2.5.0` 稳定运行）。
+  - **涉及模块**：`android/`（`ui/components/Components.kt`、`ui/navigation/NavGraph.kt`、`ui/screens/NudgeInteractScreen.kt`、`ui/screens/RewardsScreen.kt`、`app/build.gradle`）、`pyproject.toml`、`server/config.py`、`tests/test_e2e_sync.py`、`desktop/Cargo.toml`、`desktop/Cargo.lock` 与 `docs/releases/2.5.1.md`。 [版本记录](docs/releases/2.5.1.md)
+
 ## 2.5.0 · 2026-12-10
 
 - **独立奖励兑换券页、「已兑券夹」与兑换原位自动补新（`v2.5.0`）**：

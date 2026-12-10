@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Timer
@@ -47,13 +46,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import top.tiantaishiju.twinstudy.data.RewardsTab
 import top.tiantaishiju.twinstudy.data.StudyRepository
 import top.tiantaishiju.twinstudy.service.FocusTimerService
 import top.tiantaishiju.twinstudy.ui.components.InAppTwinIsland
@@ -75,15 +77,16 @@ sealed class MainTab(
     data object Home : MainTab("home", "共学", Icons.AutoMirrored.Rounded.MenuBook)
     data object Focus : MainTab("focus", "自习室", Icons.Rounded.Timer)
     data object Interact : MainTab("interact", "互动", Icons.Rounded.FavoriteBorder)
-    data object Rewards : MainTab("rewards", "奖励", Icons.Rounded.CardGiftcard)
     data object Profile : MainTab("profile", "我的", Icons.Rounded.PersonOutline)
 }
+
+private const val ROUTE_REWARDS = "rewards"
+private const val ROUTE_REWARDS_PATTERN = "rewards?tab={tab}"
 
 private val mainTabs = listOf(
     MainTab.Home,
     MainTab.Focus,
     MainTab.Interact,
-    MainTab.Rewards,
     MainTab.Profile
 )
 
@@ -144,16 +147,32 @@ fun TwinStudyRoot(
             }
         }
 
+        val navigateToRewards: (RewardsTab) -> Unit = { initialTab ->
+            navController.navigate("$ROUTE_REWARDS?tab=${initialTab.name}") {
+                launchSingleTop = true
+            }
+        }
+
         LaunchedEffect(requestedTab) {
             val target = requestedTab
-            if (!target.isNullOrBlank() && mainTabs.any { it.route == target }) {
-                navigateToTab(target)
-                onConsumeRequestedTab()
+            if (!target.isNullOrBlank()) {
+                when {
+                    target == ROUTE_REWARDS -> {
+                        navigateToTab(MainTab.Interact.route)
+                        navigateToRewards(RewardsTab.SHELF)
+                        onConsumeRequestedTab()
+                    }
+                    mainTabs.any { it.route == target } -> {
+                        navigateToTab(target)
+                        onConsumeRequestedTab()
+                    }
+                }
             }
         }
 
         val islandDiagnostics by FocusTimerService.diagnostics.collectAsStateWithLifecycle()
         val isOnFocusTab = currentDestination?.hierarchy?.any { it.route == MainTab.Focus.route } == true
+        val showBottomBar = currentDestination?.route?.startsWith(ROUTE_REWARDS) != true
         val activeSession = uiState.focusState?.active
         val activeBreak = uiState.activeBreak
         val partnerActive = uiState.focusState?.partnerActive ?: uiState.overview?.partner?.activeFocus
@@ -173,84 +192,74 @@ fun TwinStudyRoot(
         } else {
             0
         }
+        val interactBadgeCount = unreadCount + pendingRewardCount
 
         Scaffold(
             containerColor = TwinColors.BgCanvas,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { TwinSnackbarHost(snackbarHostState) },
             bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(TwinColors.SurfaceCard)
-                ) {
-                    HorizontalDivider(thickness = 1.dp, color = TwinColors.BorderSubtle)
-                    NavigationBar(
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-                        containerColor = TwinColors.SurfaceCard,
-                        tonalElevation = 0.dp,
-                        windowInsets = WindowInsets(0, 0, 0, 0)
+                if (showBottomBar) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(TwinColors.SurfaceCard)
                     ) {
-                        mainTabs.forEach { tab ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    if (tab == MainTab.Interact && unreadCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(
-                                                    containerColor = TwinColors.CoralPartner,
-                                                    contentColor = Color.White
-                                                ) {
-                                                    Text(if (unreadCount > 9) "9+" else unreadCount.toString())
-                                                }
+                        HorizontalDivider(thickness = 1.dp, color = TwinColors.BorderSubtle)
+                        NavigationBar(
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+                            containerColor = TwinColors.SurfaceCard,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                            mainTabs.forEach { tab ->
+                                val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        navController.navigate(tab.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = true
                                             }
-                                        ) {
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
+                                    icon = {
+                                        if (tab == MainTab.Interact && interactBadgeCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge(
+                                                        containerColor = TwinColors.CoralPartner,
+                                                        contentColor = Color.White
+                                                    ) {
+                                                        Text(if (interactBadgeCount > 9) "9+" else interactBadgeCount.toString())
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(imageVector = tab.icon, contentDescription = tab.label)
+                                            }
+                                        } else {
                                             Icon(imageVector = tab.icon, contentDescription = tab.label)
                                         }
-                                    } else if (tab == MainTab.Rewards && pendingRewardCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(
-                                                    containerColor = TwinColors.AmberStarlight,
-                                                    contentColor = Color.White
-                                                ) {
-                                                    Text(if (pendingRewardCount > 9) "9+" else pendingRewardCount.toString())
-                                                }
-                                            }
-                                        ) {
-                                            Icon(imageVector = tab.icon, contentDescription = tab.label)
-                                        }
-                                    } else {
-                                        Icon(imageVector = tab.icon, contentDescription = tab.label)
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = TwinColors.SagePrimary,
+                                        selectedTextColor = TwinColors.SagePrimary,
+                                        indicatorColor = TwinColors.SageContainer,
+                                        unselectedIconColor = TwinColors.InkSecondary,
+                                        unselectedTextColor = TwinColors.InkSecondary
                                     )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = TwinColors.SagePrimary,
-                                    selectedTextColor = TwinColors.SagePrimary,
-                                    indicatorColor = TwinColors.SageContainer,
-                                    unselectedIconColor = TwinColors.InkSecondary,
-                                    unselectedTextColor = TwinColors.InkSecondary
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -298,16 +307,29 @@ fun TwinStudyRoot(
                         NudgeInteractScreen(
                             uiState = uiState,
                             repository = repository,
+                            onOpenRewards = { tab -> navigateToRewards(tab) },
                             onOpenPairing = {
                                 openPairing = true
                                 navigateToTab(MainTab.Home.route)
                             }
                         )
                     }
-                    composable(MainTab.Rewards.route) {
+                    composable(
+                        route = ROUTE_REWARDS_PATTERN,
+                        arguments = listOf(
+                            navArgument("tab") {
+                                type = NavType.StringType
+                                defaultValue = RewardsTab.SHELF.name
+                            }
+                        )
+                    ) { backStackEntry ->
+                        val tabName = backStackEntry.arguments?.getString("tab")
+                        val initialTab = RewardsTab.entries.firstOrNull { it.name == tabName } ?: RewardsTab.SHELF
                         RewardsScreen(
                             uiState = uiState,
                             repository = repository,
+                            initialTab = initialTab,
+                            onNavigateBack = { navController.popBackStack() },
                             onOpenPairing = {
                                 openPairing = true
                                 navigateToTab(MainTab.Home.route)

@@ -266,6 +266,7 @@ fun TwinTopBar(
     subtitle: String? = null,
     modifier: Modifier = Modifier,
     overline: String? = null,
+    leading: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
     Row(
@@ -273,10 +274,19 @@ fun TwinTopBar(
             .fillMaxWidth()
             .background(TwinColors.BgCanvas)
             .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+            .padding(
+                start = if (leading != null) 6.dp else 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = 10.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             if (!overline.isNullOrBlank()) {
                 TwinOverline(text = overline)

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -108,6 +109,8 @@ private data class RewardEditorState(
 fun RewardsScreen(
     uiState: AppUiState,
     repository: StudyRepository,
+    initialTab: RewardsTab = RewardsTab.SHELF,
+    onNavigateBack: (() -> Unit)? = null,
     onOpenPairing: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
@@ -128,6 +131,8 @@ fun RewardsScreen(
     RewardsContent(
         uiState = uiState,
         haptics = haptics,
+        initialTab = initialTab,
+        onNavigateBack = onNavigateBack,
         onOpenPairing = onOpenPairing,
         onRefresh = {
             scope.launch {
@@ -163,6 +168,7 @@ fun RewardsContent(
     uiState: AppUiState,
     haptics: TwinHapticPerformer = NoOpTwinHapticPerformer,
     initialTab: RewardsTab = RewardsTab.SHELF,
+    onNavigateBack: (() -> Unit)? = null,
     onOpenPairing: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onRedeemReward: (RewardCoupon) -> Unit = {},
@@ -170,7 +176,7 @@ fun RewardsContent(
     onDeleteReward: (RewardCoupon) -> Unit = {},
     onSubmitReward: (editingId: String?, title: String, desc: String, cost: Int, poolType: String, onSuccess: () -> Unit) -> Unit = { _, _, _, _, _, _ -> }
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
+    var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     var selectedPoolFilter by rememberSaveable { mutableStateOf(RewardPoolFilter.ALL) }
     var selectedVaultFilter by rememberSaveable { mutableStateOf(RedeemedPoolFilter.ALL) }
     var editorState by remember { mutableStateOf<RewardEditorState?>(null) }
@@ -219,6 +225,22 @@ fun RewardsContent(
                 myPoints > 0 -> "个人星光 ${myPoints}✨ · 配对后解锁兑换"
                 else -> "用星光兑换双人约定，兑后原位补新"
             },
+            leading = onNavigateBack?.let { back ->
+                {
+                    IconButton(
+                        onClick = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            back()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回互动",
+                            tint = TwinColors.InkPrimary
+                        )
+                    }
+                }
+            },
             trailing = {
                 IconButton(
                     onClick = {
@@ -238,6 +260,7 @@ fun RewardsContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 TWINSTUDY_DB = Path(os.environ.get("TWINSTUDY_DB", ROOT / "data" / "twinstudy.db"))
 TWINSTUDY_TZ = os.environ.get("TWINSTUDY_TZ", "Asia/Shanghai")
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 
 
 def database_path() -> Path:
