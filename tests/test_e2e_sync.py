@@ -33,11 +33,16 @@ def test_two_user_journey(api, register, login, plan, start, clock):
     personal_reward = api("POST", "/rewards", a, {"title": "独自甜品", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
     redeemed_personal = api("POST", "/rewards/" + personal_reward["id"] + "/redeem", a)
     assert redeemed_personal["my_starlight_points"] == 0 and redeemed_personal["shared_starlight_points"] == 25
+    assert redeemed_personal["replacement_reward"]["status"] == "available"
+    assert redeemed_personal["replacement_reward"]["id"] != personal_reward["id"]
+    assert redeemed_personal["replacement_reward"]["sort_order"] == personal_reward["sort_order"]
     # Special reward uses the shared co-study pool (5 overlap + 20 daily bonus = 25).
     reward = api("POST", "/rewards", a, {"title": "一起散步", "cost_points": 20, "pool_type": "shared"}, 201)["reward"]
     redeemed_shared = api("POST", "/rewards/" + reward["id"] + "/redeem", b)
     assert redeemed_shared["starlight_points"] == 5 and redeemed_shared["shared_starlight_points"] == 5
     assert redeemed_shared["my_starlight_points"] == 10
+    assert redeemed_shared["replacement_reward"]["status"] == "available"
+    assert redeemed_shared["replacement_reward"]["sort_order"] == reward["sort_order"]
     api("POST", "/rewards/" + reward["id"] + "/fulfill", a)
     for actor in (a, b):
         overview = api("GET", "/couple/overview", actor)
@@ -47,7 +52,10 @@ def test_two_user_journey(api, register, login, plan, start, clock):
         assert overview["unread_nudges"] == []
         assert overview["couple"]["starlight_points"] == 5
         assert overview["couple"]["shared_starlight_points"] == 5
-        assert len(api("GET", "/rewards", actor)["rewards"]) == 2
+        all_rewards = api("GET", "/rewards", actor)["rewards"]
+        assert len(all_rewards) == 4
+        assert [r["title"] for r in all_rewards if r["status"] == "available"] == ["一起散步", "独自甜品"]
+        assert sorted(r["status"] for r in all_rewards if r["status"] != "available") == ["fulfilled", "redeemed"]
         assert api("GET", "/focus/history", actor)["days"][-1] == {
             "date": clock.day, "my_minutes": 5, "partner_minutes": 5, "sessions_count": 1}
     api("POST", "/couple/unbind", b)
@@ -61,7 +69,7 @@ def test_two_user_journey(api, register, login, plan, start, clock):
 
 def test_health_headers_and_protected_routes(client, api):
     health = client.get("/healthz")
-    assert health.json() == {"ok": True, "service": "twinstudy", "version": "2.4.1", "db_ok": True}
+    assert health.json() == {"ok": True, "service": "twinstudy", "version": "2.5.0", "db_ok": True}
     assert health.headers["content-type"] == "application/json; charset=utf-8"
     assert health.headers["x-content-type-options"] == "nosniff"
     for path in ("/me", "/couple/overview", "/plans", "/focus/state", "/focus/history", "/nudges", "/rewards"):

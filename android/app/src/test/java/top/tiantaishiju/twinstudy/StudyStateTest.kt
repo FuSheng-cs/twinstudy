@@ -14,16 +14,19 @@ import top.tiantaishiju.twinstudy.data.FocusSession
 import top.tiantaishiju.twinstudy.data.FocusStateResponse
 import top.tiantaishiju.twinstudy.data.NudgeDeduplicator
 import top.tiantaishiju.twinstudy.data.NudgeItem
+import top.tiantaishiju.twinstudy.data.NudgesResponse
 import top.tiantaishiju.twinstudy.data.PartnerSlotSummary
 import top.tiantaishiju.twinstudy.data.PlanFilter
 import top.tiantaishiju.twinstudy.data.PlanFiltering
 import top.tiantaishiju.twinstudy.data.PlanTask
 import top.tiantaishiju.twinstudy.data.PlansResponse
 import top.tiantaishiju.twinstudy.data.PomodoroBreakState
+import top.tiantaishiju.twinstudy.data.RedeemedPoolFilter
 import top.tiantaishiju.twinstudy.data.RewardCatalog
 import top.tiantaishiju.twinstudy.data.RewardCoupon
 import top.tiantaishiju.twinstudy.data.RewardFilter
 import top.tiantaishiju.twinstudy.data.RewardPoolFilter
+import top.tiantaishiju.twinstudy.data.RewardsResponse
 import top.tiantaishiju.twinstudy.data.TreeSyncSnapshot
 import top.tiantaishiju.twinstudy.data.TreeVisualCue
 import top.tiantaishiju.twinstudy.data.TwinFeedbackEngine
@@ -173,6 +176,31 @@ class StudyStateTest {
     }
 
     @Test
+    fun rewardCatalogSeparatesShelfBySortOrderAndRedeemedVaultByStatusAndTime() {
+        val shelfBottom = RewardCoupon("s_1", "c", "u1", "A", "零食", "", 80, "available", null, null, null, null, 100.0, "personal", sortOrder = 1)
+        val shelfMidRepl = RewardCoupon("s_2_new", "c", "u1", "A", "奶茶", "", 120, "available", null, null, null, null, 150.0, "personal", sortOrder = 2)
+        val shelfTop = RewardCoupon("s_3", "c", "u2", "B", "电影", "", 180, "available", null, null, null, null, 200.0, "shared", sortOrder = 3)
+        val redeemedOlder = RewardCoupon("v_r1", "c", "u1", "A", "奶茶", "", 120, "redeemed", "u1", "A", 300.0, null, 150.0, "personal", sortOrder = 2)
+        val redeemedNewer = RewardCoupon("v_r2", "c", "u2", "B", "电影", "", 180, "redeemed", "u2", "B", 500.0, null, 200.0, "shared", sortOrder = 3)
+        val fulfilledOlder = RewardCoupon("v_f1", "c", "u1", "A", "零食", "", 80, "fulfilled", "u1", "A", 210.0, 220.0, 100.0, "personal", sortOrder = 1)
+        val fulfilledNewer = RewardCoupon("v_f2", "c", "u1", "A", "奶茶", "", 120, "fulfilled", "u2", "B", 250.0, 400.0, 150.0, "personal", sortOrder = 2)
+
+        val mixed = listOf(fulfilledOlder, shelfBottom, redeemedOlder, shelfTop, fulfilledNewer, shelfMidRepl, redeemedNewer)
+
+        // Shelf contains ONLY available coupons in exact sortOrder DESC (original slot preserved!).
+        assertEquals(listOf("s_3", "s_2_new", "s_1"), RewardCatalog.availableShelf(mixed).map { it.id })
+        assertEquals(listOf("s_2_new", "s_1"), RewardCatalog.availableShelf(mixed, RewardPoolFilter.PERSONAL).map { it.id })
+        assertEquals(listOf("s_3"), RewardCatalog.availableShelf(mixed, RewardPoolFilter.SHARED).map { it.id })
+
+        // Vault contains ONLY redeemed + fulfilled coupons: pending first (newest redeemed first), then fulfilled (newest fulfilled first).
+        assertEquals(listOf("v_r2", "v_r1", "v_f2", "v_f1"), RewardCatalog.redeemedVault(mixed, RedeemedPoolFilter.ALL).map { it.id })
+        assertEquals(listOf("v_r2", "v_r1"), RewardCatalog.redeemedVault(mixed, RedeemedPoolFilter.PENDING).map { it.id })
+        assertEquals(listOf("v_f2", "v_f1"), RewardCatalog.redeemedVault(mixed, RedeemedPoolFilter.FULFILLED).map { it.id })
+        assertEquals(2, RewardCatalog.pendingCount(mixed))
+        assertEquals(2, RewardCatalog.fulfilledCount(mixed))
+    }
+
+    @Test
     fun friendlyEpochFormatsTodayYesterdayAndOlderDates() {
         val zone = ZoneId.of("Asia/Shanghai")
         val today = LocalDate.of(2026, 12, 5)
@@ -297,15 +325,26 @@ class StudyStateTest {
         assertEquals("f_10", s4.lastSettledFeedbackSessionId)
         assertEquals(3, s4.lastCelebratedTreeLevel)
 
-        // 5. Unbind (couple == null) clears lastTreeSnapshot, pendingTreeHaptic, lastCelebratedTreeLevel, and shared/partner filter
+        // 5. Unbind (couple == null) clears lastTreeSnapshot, pendingTreeHaptic, lastCelebratedTreeLevel, shared/partner filter, and couple rewards/nudges
         val unboundOverview = CoupleOverview("2026-12-05", meSlot, null, null, emptyList(), null)
         val sUnbound = AppStateReducer.onOverviewSynced(
-            s4.copy(selectedPlanFilter = PlanFilter.SHARED, pendingTreeHaptic = TwinHapticEvent.TREE_LEVEL_UP),
+            s4.copy(
+                selectedPlanFilter = PlanFilter.SHARED,
+                pendingTreeHaptic = TwinHapticEvent.TREE_LEVEL_UP,
+                rewards = RewardsResponse(100, 2, "晨露小苗", 1500, emptyList()),
+                nudges = NudgesResponse(emptyList(), 1),
+                rewardsError = "err",
+                interactError = "err"
+            ),
             unboundOverview,
             null
         )
         assertNull(sUnbound.lastTreeSnapshot)
         assertNull(sUnbound.pendingTreeHaptic)
+        assertNull(sUnbound.rewards)
+        assertNull(sUnbound.nudges)
+        assertNull(sUnbound.rewardsError)
+        assertNull(sUnbound.interactError)
         assertEquals(0, sUnbound.lastCelebratedTreeLevel)
         assertEquals(PlanFilter.ALL, sUnbound.selectedPlanFilter)
 

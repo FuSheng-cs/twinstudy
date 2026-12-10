@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS rewards (
     cost_points INTEGER NOT NULL,
     pool_type TEXT NOT NULL DEFAULT 'personal' CHECK(pool_type IN ('personal','shared')),
     status TEXT NOT NULL DEFAULT 'available',
-    redeemed_by TEXT REFERENCES users(id), redeemed_at REAL, fulfilled_at REAL, created_at REAL NOT NULL
+    redeemed_by TEXT REFERENCES users(id), redeemed_at REAL, fulfilled_at REAL, created_at REAL NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_rewards_couple_time ON rewards(couple_id,created_at);
 """
@@ -142,9 +143,18 @@ def initialize():
             if "couples" in existing_tables
             else set()
         )
+        existing_reward_cols = (
+            {row["name"] for row in conn.execute("PRAGMA table_info(rewards)")}
+            if "rewards" in existing_tables
+            else set()
+        )
         was_pre_dual_pool = (
             "couples" in existing_tables
             and "co_study_credited_minutes" not in existing_couple_cols
+        )
+        was_pre_reward_replenish = (
+            "rewards" in existing_tables
+            and "sort_order" not in existing_reward_cols
         )
 
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
@@ -190,6 +200,75 @@ def initialize():
             conn.execute(
                 "ALTER TABLE rewards ADD COLUMN pool_type TEXT NOT NULL DEFAULT 'personal'"
             )
+        if "sort_order" not in reward_cols:
+            conn.execute(
+                "ALTER TABLE rewards ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
+            )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_rewards_couple_sort ON rewards(couple_id,sort_order DESC,created_at DESC)"
+        )
+
+        if was_pre_reward_replenish:
+            # One-time migration: assign deterministic slot order preserving prior created_at DESC order,
+            # and backfill one fresh available voucher at the original slot for previously redeemed/fulfilled
+            # vouchers on active couples (deduplicated by title + pool_type so existing available items are not duplicated).
+            couple_ids = [
+                r["couple_id"]
+                for r in conn.execute("SELECT DISTINCT couple_id FROM rewards").fetchall()
+            ]
+            for cid in couple_ids:
+                ordered = conn.execute(
+                    "SELECT id FROM rewards WHERE couple_id=? ORDER BY created_at ASC, id DESC",
+                    (cid,),
+                ).fetchall()
+                for idx, row in enumerate(ordered, start=1):
+                    conn.execute(
+                        "UPDATE rewards SET sort_order=? WHERE id=?",
+                        (idx, row["id"]),
+                    )
+            active_cids = {
+                r["id"]
+                for r in conn.execute("SELECT id FROM couples WHERE status='active'").fetchall()
+            }
+            for cid in couple_ids:
+                if cid not in active_cids:
+                    continue
+                rows = conn.execute(
+                    """SELECT id, creator_id, title, description, cost_points, pool_type,
+                              status, created_at, sort_order
+                       FROM rewards WHERE couple_id=?
+                       ORDER BY sort_order DESC, created_at DESC, id ASC""",
+                    (cid,),
+                ).fetchall()
+                available_keys = {
+                    (r["title"], r["pool_type"])
+                    for r in rows
+                    if r["status"] == "available"
+                }
+                for r in rows:
+                    if r["status"] not in ("redeemed", "fulfilled"):
+                        continue
+                    key = (r["title"], r["pool_type"])
+                    if key in available_keys:
+                        continue
+                    conn.execute(
+                        """INSERT INTO rewards(
+                               id, couple_id, creator_id, title, description,
+                               cost_points, pool_type, status, created_at, sort_order
+                           ) VALUES (?,?,?,?,?,?,?,'available',?,?)""",
+                        (
+                            new_id(),
+                            cid,
+                            r["creator_id"],
+                            r["title"],
+                            r["description"],
+                            r["cost_points"],
+                            r["pool_type"],
+                            r["created_at"],
+                            r["sort_order"],
+                        ),
+                    )
+                    available_keys.add(key)
 
         if was_pre_dual_pool:
             # One-time migration: split each active couple's legacy starlight_points evenly

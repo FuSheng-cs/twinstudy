@@ -120,7 +120,10 @@ def reward_row(conn, me, rid):
 @router.get("/rewards")
 def rewards(conn: Conn, me: Me):
     other = db.partner(conn, me)
-    rows = conn.execute(REWARD + " WHERE r.couple_id=? ORDER BY r.created_at DESC,r.id", (me["couple_id"],))
+    rows = conn.execute(
+        REWARD + " WHERE r.couple_id=? ORDER BY r.sort_order DESC,r.created_at DESC,r.id",
+        (me["couple_id"],),
+    )
     return {
         **db.growth(conn, me["couple_id"]),
         "my_starlight_points": db.user_points(conn, me["id"]),
@@ -133,11 +136,15 @@ def rewards(conn: Conn, me: Me):
 def create_reward(data: NewReward, conn: Conn, me: Me):
     require_pair(me)
     rid = db.new_id()
+    next_order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM rewards WHERE couple_id=?",
+        (me["couple_id"],),
+    ).fetchone()[0]
     conn.execute(
-        """INSERT INTO rewards(id,couple_id,creator_id,title,description,cost_points,pool_type,created_at)
-           VALUES (?,?,?,?,?,?,?,?)""",
+        """INSERT INTO rewards(id,couple_id,creator_id,title,description,cost_points,pool_type,created_at,sort_order)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
         (rid, me["couple_id"], me["id"], data.title, data.description, data.cost_points,
-         data.pool_type, db.now()),
+         data.pool_type, db.now(), next_order),
     )
     return {"reward": reward_row(conn, me, rid)}
 
@@ -199,10 +206,29 @@ def redeem(reward_id: str, conn: Conn, me: Me):
     )
     if changed.rowcount == 0:
         raise HTTPException(409, "约定券已被兑换")
+    # Automatically replenish a fresh available voucher in the exact original slot.
+    replacement_id = db.new_id()
+    conn.execute(
+        """INSERT INTO rewards(
+               id,couple_id,creator_id,title,description,cost_points,pool_type,status,created_at,sort_order
+           ) VALUES (?,?,?,?,?,?,?,'available',?,?)""",
+        (
+            replacement_id,
+            reward["couple_id"],
+            reward["creator_id"],
+            reward["title"],
+            reward["description"],
+            reward["cost_points"],
+            reward["pool_type"],
+            reward["created_at"],
+            reward["sort_order"],
+        ),
+    )
     my_balance = db.user_points(conn, me["id"])
     shared_balance = db.growth(conn, me["couple_id"])["shared_starlight_points"]
     return {
         "reward": reward_row(conn, me, reward_id),
+        "replacement_reward": reward_row(conn, me, replacement_id),
         "starlight_points": shared_balance if reward["pool_type"] == "shared" else my_balance,
         "my_starlight_points": my_balance,
         "shared_starlight_points": shared_balance,

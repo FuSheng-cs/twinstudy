@@ -57,6 +57,8 @@ data class AppUiState(
     val rewards: RewardsResponse? = null,
     val isInteractBusy: Boolean = false,
     val interactError: String? = null,
+    val isRewardsBusy: Boolean = false,
+    val rewardsError: String? = null,
     val nudgeCooldownUntilRealtimeMs: Long = 0L,
     val nudgeCooldownSecondsLeft: Int = 0,
 
@@ -162,6 +164,10 @@ object AppStateReducer {
                 plans = nextPlans,
                 selectedPlanFilter = nextFilter,
                 activeInvite = nextInvite,
+                nudges = null,
+                rewards = null,
+                interactError = null,
+                rewardsError = null,
                 lastTreeSnapshot = null,
                 pendingTreeHaptic = null,
                 lastCelebratedTreeLevel = 0
@@ -723,16 +729,14 @@ class StudyRepository(context: Context) {
         }
     }
 
-    suspend fun refreshNudgesAndRewards() {
+    suspend fun refreshNudges() {
         if (!sessionStore.isLoggedIn()) return
         try {
             val nudges = api.getNudges()
-            val rewards = api.getRewards()
             sessionStore.markNudgesSeen(nudges.items.map { it.id })
             _uiState.update {
                 it.copy(
                     nudges = nudges,
-                    rewards = rewards,
                     interactError = null
                 )
             }
@@ -743,6 +747,45 @@ class StudyRepository(context: Context) {
         } catch (_: Exception) {
             _uiState.update { it.copy(interactError = "互动消息同步失败") }
         }
+    }
+
+    suspend fun refreshRewards() {
+        if (!sessionStore.isLoggedIn()) return
+        try {
+            val rewards = api.getRewards()
+            val pending = RewardCatalog.pendingCount(rewards.rewards)
+            _uiState.update { current ->
+                val updatedOverview = current.overview?.let { ov ->
+                    ov.couple?.let { couple ->
+                        ov.copy(
+                            couple = couple.copy(
+                                pendingRewardCount = pending,
+                                myStarlightPoints = rewards.myStarlightPoints,
+                                partnerStarlightPoints = rewards.partnerStarlightPoints,
+                                sharedStarlightPoints = rewards.sharedStarlightPoints,
+                                starlightPoints = rewards.starlightPoints
+                            )
+                        )
+                    } ?: ov
+                }
+                current.copy(
+                    rewards = rewards,
+                    rewardsError = null,
+                    overview = updatedOverview
+                )
+            }
+        } catch (e: ApiException) {
+            if (!e.isUnauthorized) {
+                _uiState.update { it.copy(rewardsError = e.message) }
+            }
+        } catch (_: Exception) {
+            _uiState.update { it.copy(rewardsError = "奖励券同步失败") }
+        }
+    }
+
+    suspend fun refreshNudgesAndRewards() {
+        refreshNudges()
+        refreshRewards()
     }
 
     suspend fun generateInviteCode(): Result<InviteResponse> {
@@ -1124,18 +1167,18 @@ class StudyRepository(context: Context) {
         costPoints: Int,
         poolType: String = "personal"
     ): Result<Unit> {
-        _uiState.update { it.copy(isInteractBusy = true) }
+        _uiState.update { it.copy(isRewardsBusy = true) }
         return try {
             api.createReward(title, description, costPoints, poolType)
             val label = if (poolType == "shared") "特殊约定券（共同池）" else "普通约定券（个人积分）"
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "新${label}已上架 🎟️")
+                it.copy(isRewardsBusy = false, snackbarMessage = "新${label}已上架 🎟️")
             }
-            refreshNudgesAndRewards()
+            refreshRewards()
             Result.success(Unit)
         } catch (e: Exception) {
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "创建奖励券失败")
+                it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "创建奖励券失败")
             }
             Result.failure(e)
         }
@@ -1148,13 +1191,13 @@ class StudyRepository(context: Context) {
         costPoints: Int,
         poolType: String = "personal"
     ): Result<Unit> {
-        _uiState.update { it.copy(isInteractBusy = true) }
+        _uiState.update { it.copy(isRewardsBusy = true) }
         return try {
             api.updateReward(rewardId, title, description, costPoints, poolType)
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "已更新约定「$title」")
+                it.copy(isRewardsBusy = false, snackbarMessage = "已更新约定「$title」")
             }
-            refreshNudgesAndRewards()
+            refreshRewards()
             Result.success(Unit)
         } catch (e: ApiException) {
             val message = if (isUnsupportedRewardMutation(e)) {
@@ -1162,24 +1205,24 @@ class StudyRepository(context: Context) {
             } else {
                 e.message
             }
-            _uiState.update { it.copy(isInteractBusy = false, snackbarMessage = message) }
+            _uiState.update { it.copy(isRewardsBusy = false, snackbarMessage = message) }
             Result.failure(e)
         } catch (e: Exception) {
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "修改约定失败")
+                it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "修改约定失败")
             }
             Result.failure(e)
         }
     }
 
     suspend fun deleteReward(reward: RewardCoupon): Result<Unit> {
-        _uiState.update { it.copy(isInteractBusy = true) }
+        _uiState.update { it.copy(isRewardsBusy = true) }
         return try {
             api.deleteReward(reward.id)
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "已删除约定「${reward.title}」")
+                it.copy(isRewardsBusy = false, snackbarMessage = "已删除约定「${reward.title}」")
             }
-            refreshNudgesAndRewards()
+            refreshRewards()
             refreshOverviewAndPlans(showSpinner = false)
             Result.success(Unit)
         } catch (e: ApiException) {
@@ -1188,11 +1231,11 @@ class StudyRepository(context: Context) {
             } else {
                 e.message
             }
-            _uiState.update { it.copy(isInteractBusy = false, snackbarMessage = message) }
+            _uiState.update { it.copy(isRewardsBusy = false, snackbarMessage = message) }
             Result.failure(e)
         } catch (e: Exception) {
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "删除约定失败")
+                it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "删除约定失败")
             }
             Result.failure(e)
         }
@@ -1203,38 +1246,36 @@ class StudyRepository(context: Context) {
     }
 
     suspend fun redeemReward(reward: RewardCoupon) {
-        _uiState.update { it.copy(isInteractBusy = true) }
+        _uiState.update { it.copy(isRewardsBusy = true) }
         try {
-            api.redeemReward(reward.id)
-            val msg = if (reward.isSharedPool) {
-                "已用共同星光兑换特殊约定「${reward.title}」🎉"
-            } else {
-                "已用个人星光兑换约定「${reward.title}」🎉"
-            }
+            val result = api.redeemReward(reward.id)
+            val poolLabel = if (reward.isSharedPool) "共同星光" else "个人星光"
+            val replenishHint = if (result.replacementReward != null) "，原位已补新券" else ""
+            val msg = "已用${poolLabel}兑换「${reward.title}」🎉 已移入已兑券夹$replenishHint"
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = msg)
+                it.copy(isRewardsBusy = false, snackbarMessage = msg)
             }
-            refreshNudgesAndRewards()
+            refreshRewards()
             refreshOverviewAndPlans(showSpinner = false)
         } catch (e: Exception) {
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "兑换失败")
+                it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "兑换失败")
             }
         }
     }
 
     suspend fun fulfillReward(reward: RewardCoupon) {
-        _uiState.update { it.copy(isInteractBusy = true) }
+        _uiState.update { it.copy(isRewardsBusy = true) }
         try {
             api.fulfillReward(reward.id)
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = "约定已兑现，太棒了 💛")
+                it.copy(isRewardsBusy = false, snackbarMessage = "约定已兑现，太棒了 💛")
             }
-            refreshNudgesAndRewards()
+            refreshRewards()
             refreshOverviewAndPlans(showSpinner = false)
         } catch (e: Exception) {
             _uiState.update {
-                it.copy(isInteractBusy = false, snackbarMessage = e.message ?: "更新状态失败")
+                it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "更新状态失败")
             }
         }
     }

@@ -324,7 +324,7 @@ class ApiClient(
         execute("DELETE", "${baseUrl()}/api/v1/rewards/${encode(rewardId)}", null, requiresAuth = true)
     }
 
-    suspend fun redeemReward(rewardId: String): Pair<RewardCoupon, Int> {
+    suspend fun redeemReward(rewardId: String): RedeemRewardResult {
         val res = execute(
             "POST",
             "${baseUrl()}/api/v1/rewards/${encode(rewardId)}/redeem",
@@ -332,8 +332,13 @@ class ApiClient(
             requiresAuth = true
         )
         val reward = RewardCoupon.fromJson(res.optJSONObject("reward") ?: res)
+        val replacement = res.optJSONObject("replacement_reward")?.let { RewardCoupon.fromJson(it) }
         val starlight = res.optInt("starlight_points", 0)
-        return reward to starlight
+        return RedeemRewardResult(
+            reward = reward,
+            replacementReward = replacement,
+            starlightPoints = starlight
+        )
     }
 
     suspend fun fulfillReward(rewardId: String): RewardCoupon {

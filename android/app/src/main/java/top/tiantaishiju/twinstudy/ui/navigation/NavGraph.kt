@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Timer
@@ -63,6 +64,7 @@ import top.tiantaishiju.twinstudy.ui.screens.HomeDashboardScreen
 import top.tiantaishiju.twinstudy.ui.screens.NudgeInteractScreen
 import top.tiantaishiju.twinstudy.ui.screens.OnboardingScreen
 import top.tiantaishiju.twinstudy.ui.screens.ProfileSettingsScreen
+import top.tiantaishiju.twinstudy.ui.screens.RewardsScreen
 import top.tiantaishiju.twinstudy.ui.theme.TwinColors
 
 sealed class MainTab(
@@ -73,6 +75,7 @@ sealed class MainTab(
     data object Home : MainTab("home", "共学", Icons.AutoMirrored.Rounded.MenuBook)
     data object Focus : MainTab("focus", "自习室", Icons.Rounded.Timer)
     data object Interact : MainTab("interact", "互动", Icons.Rounded.FavoriteBorder)
+    data object Rewards : MainTab("rewards", "奖励", Icons.Rounded.CardGiftcard)
     data object Profile : MainTab("profile", "我的", Icons.Rounded.PersonOutline)
 }
 
@@ -80,6 +83,7 @@ private val mainTabs = listOf(
     MainTab.Home,
     MainTab.Focus,
     MainTab.Interact,
+    MainTab.Rewards,
     MainTab.Profile
 )
 
@@ -161,6 +165,14 @@ fun TwinStudyRoot(
             uiState.overview?.unreadNudges?.size ?: 0,
             uiState.nudges?.unreadCount ?: 0
         )
+        val activeCouple = uiState.overview?.couple
+        val pendingRewardCount = if (activeCouple != null) {
+            activeCouple.pendingRewardCount
+                ?: uiState.rewards?.rewards?.count { it.isRedeemed }
+                ?: 0
+        } else {
+            0
+        }
 
         Scaffold(
             containerColor = TwinColors.BgCanvas,
@@ -200,7 +212,20 @@ fun TwinStudyRoot(
                                                     containerColor = TwinColors.CoralPartner,
                                                     contentColor = Color.White
                                                 ) {
-                                                    Text(unreadCount.coerceAtMost(9).toString())
+                                                    Text(if (unreadCount > 9) "9+" else unreadCount.toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(imageVector = tab.icon, contentDescription = tab.label)
+                                        }
+                                    } else if (tab == MainTab.Rewards && pendingRewardCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = TwinColors.AmberStarlight,
+                                                    contentColor = Color.White
+                                                ) {
+                                                    Text(if (pendingRewardCount > 9) "9+" else pendingRewardCount.toString())
                                                 }
                                             }
                                         ) {
@@ -271,6 +296,16 @@ fun TwinStudyRoot(
                     }
                     composable(MainTab.Interact.route) {
                         NudgeInteractScreen(
+                            uiState = uiState,
+                            repository = repository,
+                            onOpenPairing = {
+                                openPairing = true
+                                navigateToTab(MainTab.Home.route)
+                            }
+                        )
+                    }
+                    composable(MainTab.Rewards.route) {
+                        RewardsScreen(
                             uiState = uiState,
                             repository = repository,
                             onOpenPairing = {

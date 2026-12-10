@@ -69,13 +69,22 @@ def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     api("POST", f"/focus/{sid2}/finish", a)
     # B has 0 personal points so B CANNOT redeem ordinary personal reward using A's points!
     api("POST", path + "/redeem", b, status=409)
-    # A redeems ordinary personal reward -> deducts from A's personal pool.
+    # A redeems ordinary personal reward -> deducts from A's personal pool & replenishes a new one in-place.
     redeemed = api("POST", path + "/redeem", a)
     assert redeemed["starlight_points"] == 0
     assert redeemed["my_starlight_points"] == 0
     assert redeemed["shared_starlight_points"] == 0
     assert redeemed["reward"]["redeemed_by_name"] == a["user"]["display_name"]
     assert redeemed["reward"]["redeemed_at"] == clock.value
+    repl = redeemed["replacement_reward"]
+    assert repl["id"] != reward["id"]
+    assert repl["status"] == "available"
+    assert repl["title"] == reward["title"]
+    assert repl["description"] == reward["description"]
+    assert repl["cost_points"] == reward["cost_points"]
+    assert repl["pool_type"] == reward["pool_type"]
+    assert repl["sort_order"] == reward["sort_order"]
+    assert repl["created_at"] == reward["created_at"]
     relationship = api("GET", "/couple/overview", a)["couple"]
     assert relationship["starlight_points"] == 0
     assert relationship["my_starlight_points"] == 0
@@ -90,16 +99,12 @@ def test_rewards_balance_tree_and_fulfill(api, register, pair, start, clock):
     assert api("GET", "/couple/overview", a)["couple"]["pending_reward_count"] == 0
     api("POST", path + "/fulfill", a, status=409)
     result = api("GET", "/rewards", a)
-    assert result == {
-        "starlight_points": 0,
-        "shared_starlight_points": 0,
-        "my_starlight_points": 0,
-        "partner_starlight_points": 0,
-        "tree_level": 2,
-        "tree_stage_name": "晨露小苗",
-        "next_level_points": 1500,
-        "rewards": [fulfilled],
-    }
+    assert result["starlight_points"] == 0
+    assert result["shared_starlight_points"] == 0
+    assert result["my_starlight_points"] == 0
+    assert result["partner_starlight_points"] == 0
+    assert (result["tree_level"], result["tree_stage_name"], result["next_level_points"]) == (2, "晨露小苗", 1500)
+    assert {r["id"]: r for r in result["rewards"]} == {fulfilled["id"]: fulfilled, repl["id"]: repl}
 
     # Special reward (pool_type='shared') requires the shared co-study pool ONLY.
     special = api("POST", "/rewards", a, {
@@ -174,23 +179,174 @@ def test_reward_edit_and_delete_lifecycle(api, register, pair, plan):
     for _ in range(2):
         task = plan(b)
         api("POST", "/plans/" + task["id"] + "/toggle", b)
-    api("POST", path + "/redeem", b)
+    redeemed_resp = api("POST", path + "/redeem", b)
+    repl = redeemed_resp["replacement_reward"]
+    assert repl["status"] == "available" and repl["id"] != reward["id"]
     api("PATCH", path, a, {"title": "已兑换不可改"}, 409)
     api("DELETE", path, a, status=409)
     api("DELETE", path, b, status=409)
 
-    # Once fulfilled, still cannot edit, but history record can be cleaned up without altering growth.
-    api("POST", path + "/fulfill", a)
+    # Editing the auto-replenished shelf copy does NOT mutate the redeemed voucher in the vault.
+    edited_repl = api("PATCH", "/rewards/" + repl["id"], a, {"title": "新版热奶茶"})["reward"]
+    assert edited_repl["title"] == "新版热奶茶"
+    assert edited_repl["sort_order"] == reward["sort_order"]
+
+    # Once fulfilled, still cannot edit, but history record can be cleaned up without altering growth or the shelf copy.
+    fulfilled_orig = api("POST", path + "/fulfill", a)["reward"]
+    assert fulfilled_orig["title"] == "周末热奶茶"
     api("PATCH", path, a, {"title": "已兑现不可改"}, 409)
     assert api("DELETE", path, b) == {"ok": True}
     after = api("GET", "/rewards", b)
-    assert after["rewards"] == [] and after["my_starlight_points"] == 0 and after["shared_starlight_points"] == 0
+    assert [r["id"] for r in after["rewards"]] == [repl["id"]]
+    assert after["my_starlight_points"] == 0 and after["shared_starlight_points"] == 0
+    # Deleting the shelf copy leaves rewards completely empty.
+    assert api("DELETE", "/rewards/" + repl["id"], a) == {"ok": True}
+    assert api("GET", "/rewards", b)["rewards"] == []
 
     # After unbinding, former members can no longer edit or delete rewards from the old couple.
     leftover = api("POST", "/rewards", a, {"title": "解绑测试", "cost_points": 50}, 201)["reward"]
     api("POST", "/couple/unbind", a)
     api("PATCH", "/rewards/" + leftover["id"], a, {"title": "无权"}, 403)
     api("DELETE", "/rewards/" + leftover["id"], b, status=403)
+
+
+def test_reward_redeem_replenishes_in_original_position_repeatedly(api, pair, start, clock):
+    a, b = pair()
+    # Create three vouchers in order (even within the same timestamp) -> shelf order is [C, B, A].
+    r_a = api("POST", "/rewards", a, {"title": "第一张·零食", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    r_b = api("POST", "/rewards", a, {"title": "第二张·奶茶", "description": "加双倍小料", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    r_c = api("POST", "/rewards", b, {"title": "第三张·电影", "cost_points": 10, "pool_type": "shared"}, 201)["reward"]
+    assert [r["title"] for r in api("GET", "/rewards", a)["rewards"]] == ["第三张·电影", "第二张·奶茶", "第一张·零食"]
+
+    # Give A enough personal points (25m + 5 = 30) and shared points (25m overlap + 20 = 45) for multiple redemptions.
+    sa, sb = start(a)["id"], start(b)["id"]
+    clock.advance(25 * 60)
+    api("POST", f"/focus/{sa}/finish", a)
+    api("POST", f"/focus/{sb}/finish", b)
+
+    # Redeem the middle voucher B twice in a row -> each time B stays strictly at index 1 on the shelf!
+    clock.advance(60)
+    red1 = api("POST", f"/rewards/{r_b['id']}/redeem", a)
+    b_repl1 = red1["replacement_reward"]
+    assert b_repl1["sort_order"] == r_b["sort_order"]
+    assert b_repl1["id"] != r_b["id"]
+    shelf_after_1 = [r for r in api("GET", "/rewards", b)["rewards"] if r["status"] == "available"]
+    assert [(r["title"], r["id"]) for r in shelf_after_1] == [
+        ("第三张·电影", r_c["id"]),
+        ("第二张·奶茶", b_repl1["id"]),
+        ("第一张·零食", r_a["id"]),
+    ]
+
+    clock.advance(60)
+    red2 = api("POST", f"/rewards/{b_repl1['id']}/redeem", a)
+    b_repl2 = red2["replacement_reward"]
+    assert b_repl2["sort_order"] == r_b["sort_order"]
+    # Also redeem the top shared voucher C -> stays strictly at index 0!
+    clock.advance(60)
+    red_c = api("POST", f"/rewards/{r_c['id']}/redeem", b)
+    c_repl = red_c["replacement_reward"]
+
+    all_after = api("GET", "/rewards", a)["rewards"]
+    shelf_after_2 = [r for r in all_after if r["status"] == "available"]
+    vault_after_2 = [r for r in all_after if r["status"] != "available"]
+    assert [(r["title"], r["id"]) for r in shelf_after_2] == [
+        ("第三张·电影", c_repl["id"]),
+        ("第二张·奶茶", b_repl2["id"]),
+        ("第一张·零食", r_a["id"]),
+    ]
+    assert {r["id"] for r in vault_after_2} == {r_b["id"], b_repl1["id"], r_c["id"]}
+    assert all(r["status"] == "redeemed" for r in vault_after_2)
+    assert api("GET", "/couple/overview", a)["couple"]["pending_reward_count"] == 3
+
+
+def test_initialize_migrates_legacy_redeemed_rewards_to_replenished_slots(tmp_path, monkeypatch):
+    legacy = tmp_path / "legacy_v240.db"
+    monkeypatch.setattr(config, "TWINSTUDY_DB", legacy)
+    with closing(sqlite3.connect(legacy)) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE couples (
+                id TEXT PRIMARY KEY, created_at REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                starlight_points INTEGER NOT NULL DEFAULT 0,
+                total_starlight_earned INTEGER NOT NULL DEFAULT 0,
+                co_study_total_seconds REAL NOT NULL DEFAULT 0,
+                co_study_credited_minutes INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL, display_name TEXT NOT NULL, avatar_emoji TEXT NOT NULL,
+                study_goal TEXT NOT NULL, daily_target_minutes INTEGER NOT NULL DEFAULT 60,
+                couple_id TEXT REFERENCES couples(id), created_at REAL NOT NULL,
+                starlight_points INTEGER NOT NULL DEFAULT 0,
+                total_starlight_earned INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE rewards (
+                id TEXT PRIMARY KEY, couple_id TEXT NOT NULL REFERENCES couples(id),
+                creator_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, description TEXT NOT NULL,
+                cost_points INTEGER NOT NULL,
+                pool_type TEXT NOT NULL DEFAULT 'personal',
+                status TEXT NOT NULL DEFAULT 'available',
+                redeemed_by TEXT REFERENCES users(id), redeemed_at REAL, fulfilled_at REAL, created_at REAL NOT NULL
+            );
+            """
+        )
+        conn.execute("INSERT INTO couples VALUES ('c_active', 1000.0, 'active', 50, 200, 0, 0)")
+        conn.execute("INSERT INTO couples VALUES ('c_unbound', 900.0, 'unbound', 0, 100, 0, 0)")
+        conn.execute("INSERT INTO users VALUES ('u1', 'a', 'h', 'A', '🦊', '', 60, 'c_active', 1000.0, 100, 100)")
+        conn.execute("INSERT INTO users VALUES ('u2', 'b', 'h', 'B', '🐰', '', 60, 'c_active', 1001.0, 80, 80)")
+        conn.execute("INSERT INTO users VALUES ('u3', 'c', 'h', 'C', '🐻', '', 60, NULL, 900.0, 0, 0)")
+        # Legacy active couple vouchers (oldest to newest):
+        # 1. r_old_milk: fulfilled "奶茶" (personal)
+        # 2. r_movie: redeemed "双人电影" (shared)
+        # 3. r_dup_milk: redeemed "奶茶" (personal) -> same title+pool as r_old_milk, should only backfill ONCE at newest slot!
+        # 4. r_snack_done: fulfilled "零食" (personal) AND r_snack_avail already exists -> should NOT duplicate "零食"!
+        # 5. r_snack_avail: available "零食" (personal)
+        conn.execute("INSERT INTO rewards VALUES ('r_old_milk', 'c_active', 'u1', '奶茶', '旧口味', 100, 'personal', 'fulfilled', 'u2', 1100.0, 1200.0, 1001.0)")
+        conn.execute("INSERT INTO rewards VALUES ('r_movie', 'c_active', 'u2', '双人电影', '周末场', 180, 'shared', 'redeemed', 'u1', 1300.0, NULL, 1002.0)")
+        conn.execute("INSERT INTO rewards VALUES ('r_dup_milk', 'c_active', 'u1', '奶茶', '加双倍小料', 120, 'personal', 'redeemed', 'u2', 1400.0, NULL, 1003.0)")
+        conn.execute("INSERT INTO rewards VALUES ('r_snack_done', 'c_active', 'u1', '零食', '', 50, 'personal', 'fulfilled', 'u1', 1450.0, 1460.0, 1004.0)")
+        conn.execute("INSERT INTO rewards VALUES ('r_snack_avail', 'c_active', 'u1', '零食', '新版', 60, 'personal', 'available', NULL, NULL, NULL, 1005.0)")
+        # Unbound couple historical redeemed voucher -> should get sort_order but NOT backfill.
+        conn.execute("INSERT INTO rewards VALUES ('r_unbound', 'c_unbound', 'u3', '旧约', '', 50, 'personal', 'redeemed', 'u3', 950.0, NULL, 910.0)")
+        conn.commit()
+
+    db.initialize()
+    with db.connect() as conn:
+        active_avail = conn.execute(
+            """SELECT title, description, cost_points, pool_type, sort_order
+               FROM rewards WHERE couple_id='c_active' AND status='available'
+               ORDER BY sort_order DESC, created_at DESC, id ASC"""
+        ).fetchall()
+        # Exact original order preserved: 零食 (5), 奶茶 (3, from newer r_dup_milk), 双人电影 (2)!
+        assert [(r["title"], r["description"], r["cost_points"], r["pool_type"], r["sort_order"]) for r in active_avail] == [
+            ("零食", "新版", 60, "personal", 5),
+            ("奶茶", "加双倍小料", 120, "personal", 3),
+            ("双人电影", "周末场", 180, "shared", 2),
+        ]
+        # Historical redeemed/fulfilled rows remain intact in the redeemed pool.
+        vault_ids = {
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM rewards WHERE couple_id='c_active' AND status IN ('redeemed','fulfilled')"
+            ).fetchall()
+        }
+        assert vault_ids == {"r_old_milk", "r_movie", "r_dup_milk", "r_snack_done"}
+        # Unbound couple untouched (no backfill).
+        unbound_rows = conn.execute("SELECT id, status, sort_order FROM rewards WHERE couple_id='c_unbound'").fetchall()
+        assert [(r["id"], r["status"], r["sort_order"]) for r in unbound_rows] == [("r_unbound", "redeemed", 1)]
+        # Delete backfilled "双人电影" and re-run initialize() -> strict no-op, must NOT resurrect it!
+        conn.execute("DELETE FROM rewards WHERE couple_id='c_active' AND title='双人电影' AND status='available'")
+
+    db.initialize()
+    with db.connect() as conn:
+        titles_after = [
+            r["title"]
+            for r in conn.execute(
+                "SELECT title FROM rewards WHERE couple_id='c_active' AND status='available' ORDER BY sort_order DESC"
+            ).fetchall()
+        ]
+        assert titles_after == ["零食", "奶茶"]
 
 
 def test_initialize_migrates_legacy_couples_table_and_splits_balance(tmp_path, monkeypatch):

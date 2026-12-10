@@ -431,6 +431,9 @@ def main() -> int:
         )
         assert redeemed_p["my_starlight_points"] == fin_a["my_starlight_points"] - 10
         assert redeemed_p["shared_starlight_points"] == fin_b["shared_starlight_points"]
+        assert redeemed_p["replacement_reward"]["status"] == "available"
+        assert redeemed_p["replacement_reward"]["id"] != personal_reward["id"]
+        assert redeemed_p["replacement_reward"]["sort_order"] == personal_reward["sort_order"]
 
         reward = assert_status(
             client.post(
@@ -452,6 +455,8 @@ def main() -> int:
             "redeem shared reward",
         )
         assert redeemed["reward"]["status"] == "redeemed"
+        assert redeemed["replacement_reward"]["status"] == "available"
+        assert redeemed["replacement_reward"]["sort_order"] == reward["sort_order"]
         assert redeemed["shared_starlight_points"] == fin_b["shared_starlight_points"] - 20
         assert redeemed["my_starlight_points"] == fin_b["my_starlight_points"]
 
@@ -463,7 +468,11 @@ def main() -> int:
         assert fulfilled["status"] == "fulfilled"
         rewards_list = assert_status(client.get("/api/v1/rewards", headers=hdr_a), 200, "list rewards")
         assert any(r["id"] == reward["id"] and r["status"] == "fulfilled" for r in rewards_list["rewards"])
-        print("[12/13] Ordinary (personal) & special (shared) reward create/redeem/fulfill verified")
+        assert any(
+            r["id"] == redeemed["replacement_reward"]["id"] and r["status"] == "available"
+            for r in rewards_list["rewards"]
+        )
+        print("[12/13] Ordinary (personal) & special (shared) reward create/redeem/auto-replenish/fulfill verified")
 
         # 13. Cleanup: delete plans, unbind couple, logout tokens
         assert_status(client.delete(f"/api/v1/plans/{shared_plan['id']}", headers=hdr_a), 200, "delete shared plan")

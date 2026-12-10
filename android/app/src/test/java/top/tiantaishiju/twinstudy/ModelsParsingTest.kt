@@ -507,13 +507,13 @@ class ModelsParsingTest {
                       "id": "r_personal", "couple_id": "c_1", "creator_id": "u_1", "creator_name": "小绿",
                       "title": "奶茶", "description": "", "cost_points": 120, "pool_type": "personal",
                       "status": "available", "redeemed_by": null, "redeemed_by_name": null,
-                      "redeemed_at": null, "fulfilled_at": null, "created_at": 100.0
+                      "redeemed_at": null, "fulfilled_at": null, "created_at": 100.0, "sort_order": 3
                     },
                     {
                       "id": "r_shared", "couple_id": "c_1", "creator_id": "u_2", "creator_name": "小橘",
                       "title": "双人电影", "description": "", "cost_points": 100, "pool_type": "shared",
-                      "status": "available", "redeemed_by": null, "redeemed_by_name": null,
-                      "redeemed_at": null, "fulfilled_at": null, "created_at": 101.0
+                      "status": "redeemed", "redeemed_by": "u_1", "redeemed_by_name": "小绿",
+                      "redeemed_at": 150.0, "fulfilled_at": null, "created_at": 101.0
                     }
                   ]
                 }
@@ -525,6 +525,10 @@ class ModelsParsingTest {
         assertEquals(110, rewards.sharedStarlightPoints)
         assertTrue(rewards.rewards[0].isPersonalPool)
         assertFalse(rewards.rewards[0].isSharedPool)
+        assertEquals(3, rewards.rewards[0].sortOrder)
+        assertFalse(rewards.rewards[0].isRedeemedOrFulfilled)
         assertTrue(rewards.rewards[1].isSharedPool)
+        assertEquals(0, rewards.rewards[1].sortOrder)
+        assertTrue(rewards.rewards[1].isRedeemedOrFulfilled)
     }
 }

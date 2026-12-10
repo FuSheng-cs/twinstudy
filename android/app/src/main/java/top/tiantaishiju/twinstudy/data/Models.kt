@@ -179,11 +179,13 @@ data class RewardCoupon(
     val redeemedAt: Double?,
     val fulfilledAt: Double?,
     val createdAt: Double,
-    val poolType: String = "personal"
+    val poolType: String = "personal",
+    val sortOrder: Int = 0
 ) {
     val isAvailable: Boolean get() = status == "available"
     val isRedeemed: Boolean get() = status == "redeemed"
     val isFulfilled: Boolean get() = status == "fulfilled"
+    val isRedeemedOrFulfilled: Boolean get() = isRedeemed || isFulfilled
     val isSharedPool: Boolean get() = poolType == "shared"
     val isPersonalPool: Boolean get() = !isSharedPool
 
@@ -202,10 +204,17 @@ data class RewardCoupon(
             redeemedAt = obj.optNullableDouble("redeemed_at"),
             fulfilledAt = obj.optNullableDouble("fulfilled_at"),
             createdAt = obj.optDouble("created_at", 0.0),
-            poolType = obj.optString("pool_type", "personal").ifBlank { "personal" }
+            poolType = obj.optString("pool_type", "personal").ifBlank { "personal" },
+            sortOrder = obj.optInt("sort_order", 0)
         )
     }
 }
+
+data class RedeemRewardResult(
+    val reward: RewardCoupon,
+    val replacementReward: RewardCoupon?,
+    val starlightPoints: Int
+)
 
 data class CoupleSummary(
     val id: String,
@@ -556,6 +565,17 @@ enum class RewardPoolFilter(val label: String) {
     SHARED("特殊·共同")
 }
 
+enum class RewardsTab(val label: String) {
+    SHELF("兑换货架"),
+    VAULT("已兑券夹")
+}
+
+enum class RedeemedPoolFilter(val label: String) {
+    ALL("全部"),
+    PENDING("待兑现"),
+    FULFILLED("已兑现")
+}
+
 object RewardCatalog {
     private fun statusRank(reward: RewardCoupon): Int = when {
         reward.isRedeemed -> 0
@@ -572,6 +592,7 @@ object RewardCatalog {
         }
         return filtered.sortedWith(
             compareBy<RewardCoupon> { statusRank(it) }
+                .thenByDescending { it.sortOrder }
                 .thenByDescending { it.createdAt }
                 .thenBy { it.id }
         )
@@ -584,6 +605,44 @@ object RewardCatalog {
             RewardPoolFilter.SHARED -> rewards.filter { it.isSharedPool }
         }
     }
+
+    fun availableShelf(
+        rewards: List<RewardCoupon>,
+        poolFilter: RewardPoolFilter = RewardPoolFilter.ALL
+    ): List<RewardCoupon> {
+        return filterByPool(rewards.filter { it.isAvailable }, poolFilter).sortedWith(
+            compareByDescending<RewardCoupon> { it.sortOrder }
+                .thenByDescending { it.createdAt }
+                .thenBy { it.id }
+        )
+    }
+
+    fun redeemedVault(
+        rewards: List<RewardCoupon>,
+        filter: RedeemedPoolFilter = RedeemedPoolFilter.ALL
+    ): List<RewardCoupon> {
+        val vaultItems = when (filter) {
+            RedeemedPoolFilter.ALL -> rewards.filter { it.isRedeemedOrFulfilled }
+            RedeemedPoolFilter.PENDING -> rewards.filter { it.isRedeemed }
+            RedeemedPoolFilter.FULFILLED -> rewards.filter { it.isFulfilled }
+        }
+        return vaultItems.sortedWith(
+            compareBy<RewardCoupon> { if (it.isRedeemed) 0 else 1 }
+                .thenByDescending {
+                    if (it.isFulfilled) {
+                        it.fulfilledAt ?: it.redeemedAt ?: it.createdAt
+                    } else {
+                        it.redeemedAt ?: it.createdAt
+                    }
+                }
+                .thenByDescending { it.createdAt }
+                .thenBy { it.id }
+        )
+    }
+
+    fun pendingCount(rewards: List<RewardCoupon>): Int = rewards.count { it.isRedeemed }
+
+    fun fulfilledCount(rewards: List<RewardCoupon>): Int = rewards.count { it.isFulfilled }
 }
 
 object PlanFiltering {
