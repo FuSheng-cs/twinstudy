@@ -18,6 +18,7 @@ struct Desk: View {
     @State private var registering = false
     @State private var title = ""
     @State private var shared = false
+    @State private var planFree = false
     @State private var minutes = 25
     @State private var subject = ""
     @State private var free = false
@@ -28,6 +29,7 @@ struct Desk: View {
     @State private var cost = 50
     @State private var joint = false
     @State private var purchase: Reward?
+    @State private var withdrawing: Reward?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,10 +61,10 @@ struct Desk: View {
         .onChange(of: store.token) { _ in
             page = 0
             title = ""; subject = ""; code = ""; message = ""; rewardTitle = ""
-            shared = false; purchase = nil; unbind = false
+            shared = false; planFree = false; purchase = nil; withdrawing = nil; unbind = false
         }
         .onChange(of: store.overview?.partner?.profile.id) { _ in
-            shared = false; purchase = nil; message = ""; rewardTitle = ""; unbind = false
+            shared = false; purchase = nil; withdrawing = nil; message = ""; rewardTitle = ""; unbind = false
         }
         .task(id: phase) {
             while !Task.isCancelled && phase == .active {
@@ -125,11 +127,23 @@ struct Desk: View {
         }
         Section("新计划") {
             TextField("今天想完成什么？", text: $title)
-            Stepper("目标 \(minutes) 分钟", value: $minutes, in: 5...240, step: 5)
+            Picker("计时模式", selection: $planFree) {
+                Text("番茄钟").tag(false)
+                Text("自由计时").tag(true)
+            }.pickerStyle(.segmented)
+            if !planFree {
+                Stepper("目标 \(minutes) 分钟", value: $minutes, in: 5...240, step: 5)
+            }
             if info.partner != nil { Toggle("共同计划", isOn: $shared) }
             Button("添加计划") {
-                store.post("plans", ["title": title, "category": "其他", "target_minutes": minutes,
-                                     "scope": shared && info.partner != nil ? "shared" : "personal"]) { title = "" }
+                var body: [String: Any] = [
+                    "title": title,
+                    "category": "其他",
+                    "target_minutes": planFree ? 0 : minutes,
+                    "scope": shared && info.partner != nil ? "shared" : "personal"
+                ]
+                if planFree { body["timer_mode"] = "free" }
+                store.post("plans", body) { title = "" }
             }.disabled(title.isEmpty || title.count > 60)
         }
         if let plans = store.plans {
@@ -160,9 +174,13 @@ struct Desk: View {
             }
             Spacer()
             if p.scope == "shared" { Text(p.partner_completed ? "同桌已完成" : "同桌未完成").font(.caption) }
-            Button("\(p.target_minutes) 分钟") {
-                store.post("focus/start", ["subject": String(p.title.prefix(40)), "mode": "pomodoro",
-                                           "planned_minutes": min(p.target_minutes, 240), "plan_id": p.id]) { page = 1 }
+            Button(p.isFree ? "自由计时" : "\(p.target_minutes) 分钟") {
+                store.post("focus/start", [
+                    "subject": String(p.title.prefix(40)),
+                    "mode": p.isFree ? "free" : "pomodoro",
+                    "planned_minutes": p.isFree ? 0 : min(p.target_minutes, 240),
+                    "plan_id": p.id
+                ]) { page = 1 }
             }.disabled(info.me.active_focus != nil)
         }.buttonStyle(.borderless)
     }
@@ -226,6 +244,8 @@ struct Desk: View {
                     }
                 }
             }
+            let shelf = store.rewards.filter { $0.status == "available" }
+            let vault = store.rewards.filter { $0.status != "available" }
             Section("约定奖励券") {
                 DisclosureGroup("新建约定") {
                     TextField("奖励名称", text: $rewardTitle)
@@ -235,12 +255,19 @@ struct Desk: View {
                         store.post("rewards", ["title": rewardTitle, "cost_points": cost, "pool_type": joint ? "shared" : "personal"]) { rewardTitle = "" }
                     }.disabled(rewardTitle.isEmpty || rewardTitle.count > 40)
                 }
-                ForEach(store.rewards) { r in
+                ForEach(shelf) { r in
                     HStack {
                         Text("\(r.title) · \(r.cost_points) \(r.pool_type == "shared" ? "共同" : "个人")星光")
                         Spacer()
-                        if r.status == "fulfilled" { Text("已兑现") }
-                        else { Button(r.status == "available" ? "兑换" : "标记兑现") { purchase = r } }
+                        Button("兑换") { purchase = r }.buttonStyle(.borderless)
+                    }
+                }
+                .onMove { source, destination in
+                    var reordered = shelf
+                    reordered.move(fromOffsets: source, toOffset: destination)
+                    let ids = reordered.map(\.id)
+                    if ids.count >= 2 && ids != shelf.map(\.id) {
+                        store.post("rewards/reorder", ["reward_ids": ids])
                     }
                 }
             }.alert(item: $purchase) { r in
@@ -249,6 +276,32 @@ struct Desk: View {
                              primaryButton: .default(Text("确认")) {
                     store.post("rewards/\(r.id)/" + (redeem ? "redeem" : "fulfill"))
                 }, secondaryButton: .cancel(Text("取消")))
+            }
+            if !vault.isEmpty {
+                Section("已兑券夹") {
+                    ForEach(vault) { r in
+                        HStack {
+                            Text("\(r.title) · \(r.cost_points) \(r.pool_type == "shared" ? "共同" : "个人")星光")
+                            Spacer()
+                            if r.status == "fulfilled" {
+                                Text("已兑现").foregroundStyle(.secondary)
+                            } else {
+                                Button("撤回") { withdrawing = r }.foregroundStyle(.orange)
+                                Button("标记兑现") { purchase = r }
+                            }
+                        }.buttonStyle(.borderless)
+                    }
+                }.alert(item: $withdrawing) { r in
+                    let target = r.pool_type == "shared" ? "共同星光池" : (r.redeemed_by == info.me.profile.id ? "你的个人星光池" : "\(r.redeemed_by_name ?? "伴侣") 的个人星光池")
+                    return Alert(
+                        title: Text("撤回「\(r.title)」？"),
+                        message: Text("撤回后将退还 \(r.cost_points) 星光至\(target)，该待兑现记录会被移除。"),
+                        primaryButton: .destructive(Text("确认撤回")) {
+                            store.post("rewards/\(r.id)/withdraw")
+                        },
+                        secondaryButton: .cancel(Text("保留"))
+                    )
+                }
             }
         } else { Button("去「我的」邀请同桌") { page = 3 } }
     }

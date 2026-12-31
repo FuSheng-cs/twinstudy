@@ -852,7 +852,8 @@ class StudyRepository(context: Context) {
         scope: String,
         targetMinutes: Int,
         requestKey: String,
-        note: String
+        note: String,
+        timerMode: String = "pomodoro"
     ): Result<Unit> {
         if (_uiState.value.isSavingPlan) return Result.failure(IllegalStateException("计划保存中"))
         _uiState.update { it.copy(isSavingPlan = true) }
@@ -860,10 +861,18 @@ class StudyRepository(context: Context) {
             ?: _uiState.value.overview?.date?.ifBlank { null }
             ?: java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         return try {
-            api.createPlan(title, category, scope, targetMinutes, dueDate, requestKey, note)
+            api.createPlan(title, category, scope, targetMinutes, dueDate, requestKey, note, timerMode)
             _uiState.update { it.copy(snackbarMessage = "已添加计划「$title」") }
             refreshOverviewAndPlans(showSpinner = false)
             Result.success(Unit)
+        } catch (e: ApiException) {
+            val msg = if (e.statusCode == 422 && e.message.contains("timer_mode")) {
+                "当前服务端暂不支持自由计时任务，请升级服务端"
+            } else {
+                e.message
+            }
+            _uiState.update { it.copy(snackbarMessage = msg) }
+            Result.failure(e)
         } catch (e: Exception) {
             _uiState.update { it.copy(snackbarMessage = e.message ?: "创建计划失败") }
             Result.failure(e)
@@ -877,15 +886,26 @@ class StudyRepository(context: Context) {
         title: String,
         category: String,
         targetMinutes: Int,
-        note: String
+        note: String,
+        timerMode: String = "pomodoro",
+        previousTimerMode: String = "pomodoro"
     ): Result<Unit> {
         if (_uiState.value.isSavingPlan) return Result.failure(IllegalStateException("计划保存中"))
         _uiState.update { it.copy(isSavingPlan = true) }
+        val timerModePatch = if (timerMode == "free" || previousTimerMode == "free") timerMode else null
         return try {
-            api.updatePlan(planId, title, category, targetMinutes, note)
+            api.updatePlan(planId, title, category, targetMinutes, note, timerModePatch)
             _uiState.update { it.copy(snackbarMessage = "已更新计划「$title」") }
             refreshOverviewAndPlans(showSpinner = false)
             Result.success(Unit)
+        } catch (e: ApiException) {
+            val msg = if (e.statusCode == 422 && e.message.contains("timer_mode")) {
+                "当前服务端暂不支持自由计时任务，请升级服务端"
+            } else {
+                e.message
+            }
+            _uiState.update { it.copy(snackbarMessage = msg) }
+            Result.failure(e)
         } catch (e: Exception) {
             _uiState.update { it.copy(snackbarMessage = e.message ?: "更新计划失败") }
             Result.failure(e)
@@ -1277,6 +1297,94 @@ class StudyRepository(context: Context) {
             _uiState.update {
                 it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "更新状态失败")
             }
+        }
+    }
+
+    suspend fun withdrawReward(reward: RewardCoupon) {
+        _uiState.update { it.copy(isRewardsBusy = true) }
+        try {
+            val result = api.withdrawReward(reward.id)
+            val refunded = if (result.refundedPoints > 0) result.refundedPoints else reward.costPoints
+            _uiState.update {
+                it.copy(
+                    isRewardsBusy = false,
+                    snackbarMessage = "已撤回「${reward.title}」，退还 ${refunded}✨"
+                )
+            }
+            refreshRewards()
+            refreshOverviewAndPlans(showSpinner = false)
+        } catch (e: ApiException) {
+            val msg = if (isUnsupportedRewardMutation(e)) {
+                "当前服务端暂不支持撤回约定券，请升级服务端"
+            } else {
+                e.message
+            }
+            _uiState.update { it.copy(isRewardsBusy = false, snackbarMessage = msg) }
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(isRewardsBusy = false, snackbarMessage = e.message ?: "撤回失败")
+            }
+        }
+    }
+
+    suspend fun reorderRewards(orderedIds: List<String>) {
+        if (orderedIds.size < 2) return
+        val previous = _uiState.value.rewards
+        if (previous != null) {
+            val optimistic = previous.copy(
+                rewards = RewardCatalog.applyLocalShelfOrder(previous.rewards, orderedIds)
+            )
+            _uiState.update { it.copy(rewards = optimistic, isRewardsBusy = true) }
+        } else {
+            _uiState.update { it.copy(isRewardsBusy = true) }
+        }
+        try {
+            val response = api.reorderRewards(orderedIds)
+            val pending = RewardCatalog.pendingCount(response.rewards)
+            _uiState.update { current ->
+                val updatedOverview = current.overview?.let { ov ->
+                    ov.couple?.let { couple ->
+                        ov.copy(
+                            couple = couple.copy(
+                                pendingRewardCount = pending,
+                                myStarlightPoints = response.myStarlightPoints,
+                                partnerStarlightPoints = response.partnerStarlightPoints,
+                                sharedStarlightPoints = response.sharedStarlightPoints,
+                                starlightPoints = response.starlightPoints
+                            )
+                        )
+                    } ?: ov
+                }
+                current.copy(
+                    isRewardsBusy = false,
+                    rewards = response,
+                    rewardsError = null,
+                    overview = updatedOverview
+                )
+            }
+        } catch (e: ApiException) {
+            val msg = if (isUnsupportedRewardMutation(e)) {
+                "当前服务端暂不支持调整约定券顺序，请升级服务端"
+            } else {
+                e.message
+            }
+            _uiState.update {
+                it.copy(
+                    isRewardsBusy = false,
+                    rewards = previous,
+                    snackbarMessage = msg
+                )
+            }
+            refreshRewards()
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    isRewardsBusy = false,
+                    rewards = previous,
+                    snackbarMessage = e.message ?: "调整顺序失败"
+                )
+            }
+            refreshRewards()
         }
     }
 

@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS plans (
     id TEXT PRIMARY KEY, couple_id TEXT REFERENCES couples(id),
     creator_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL,
     title TEXT NOT NULL, category TEXT NOT NULL, target_minutes INTEGER NOT NULL,
-    due_date TEXT NOT NULL, note TEXT NOT NULL, created_at REAL NOT NULL
+    due_date TEXT NOT NULL, note TEXT NOT NULL, created_at REAL NOT NULL,
+    timer_mode TEXT NOT NULL DEFAULT 'pomodoro' CHECK(timer_mode IN ('pomodoro','free'))
 );
 CREATE INDEX IF NOT EXISTS ix_plans_creator_date ON plans(creator_id,due_date);
 CREATE INDEX IF NOT EXISTS ix_plans_couple_date ON plans(couple_id,due_date);
@@ -193,6 +194,18 @@ def initialize():
         if "shared_points_earned" not in focus_cols:
             conn.execute(
                 "ALTER TABLE focus_sessions ADD COLUMN shared_points_earned INTEGER NOT NULL DEFAULT 0"
+            )
+
+        plan_cols = {row["name"] for row in conn.execute("PRAGMA table_info(plans)")}
+        if "timer_mode" not in plan_cols:
+            conn.execute(
+                "ALTER TABLE plans ADD COLUMN timer_mode TEXT NOT NULL DEFAULT 'pomodoro'"
+            )
+            conn.execute(
+                """UPDATE plans
+                   SET timer_mode='free', target_minutes=0,
+                       note=TRIM(REPLACE(note, '[free]', ''))
+                   WHERE note LIKE '%[free]%'"""
             )
 
         reward_cols = {row["name"] for row in conn.execute("PRAGMA table_info(rewards)")}

@@ -1,5 +1,17 @@
 # 变更记录
 
+## 待发布
+
+- **待兑现奖励券支持撤回、货架券拖动排序与自由计时任务（跨端更新）**：
+  - **未确认兑换的券可撤回**：在「已兑券夹」待兑现券卡片新增「撤回兑换」操作及确认弹窗；服务端新增 `POST /api/v1/rewards/{reward_id}/withdraw`，原子移除待兑现记录并将星光精确退还给原付款方（普通商品退回 `redeemed_by` 个人池，特殊商品退回双人共同池），不改动共学树累计成长值，不影响货架已自动补新的券。
+  - **兑换货架支持拖动调整位置**：Android 奖励货架左侧新增拖动手柄（支持手柄拖动与卡片长按拖动、自动滚动与乐观更新），iOS 支持 `.onMove` 排序；服务端新增 `POST /api/v1/rewards/reorder`（支持全量及按池筛选子集保位重排），双人实时同步。
+  - **建立/编辑任务允许设置自由计时任务**：服务端 `plans` 表新增 `timer_mode`（`pomodoro` / `free`）字段及存量 `[free]` 备注一次性幂等迁移；新建与编辑任务时可切换「自由计时」（`target_minutes = 0`），任务卡片与自习室关联标签同步展示「自由计时」，点击带入自习室后自动进入自由正计时模式。
+  - **涉及模块**：`server/`（`db.py`、`plans.py`、`nudges.py`、`manage.py`）、`tests/`（`test_nudges_resonance.py`、`test_plans_checkins.py`）、`android/`（`Models.kt`、`ApiClient.kt`、`StudyRepository.kt`、`HomeDashboardScreen.kt`、`FocusRoomScreen.kt`、`RewardsScreen.kt`、`ModelsParsingTest.kt`、`StudyStateTest.kt`）、`desktop/`（`models.rs`、`storage.rs`、`api.rs`、`main.rs`、`ui/todo_view.rs` 及集成测试）与 `ios/`（`Study.swift`、`Deskmate.swift`）。
+  - **验证结果**：服务端 `pytest -q` 73 passed；桌面端 `cargo test` 48 passed（0 failed）；Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` 构建与单测通过，并在 `selfview_v2_api35`（`360dp @ 1.0x / 1.3x`）配合本地隔离测试服务端完成自由计时任务创建与拉起、货架拖动排序持久化、兑换与撤回退分及数据库状态核验。
+  - **剩余风险**：本次未变更版本号、未发版且未部署生产服务端（上线前需先升级生产服务端以启用新接口与表字段迁移）；iOS 客户端改动需在 macOS Xcode 环境下复核编译与真机交互；Android 真机体验待复核。
+- iOS / iPadOS 16+ 个人侧载预览。新增 SwiftUI 客户端，复用现有服务的账号、个人与共同计划、专注、轻拍、奖励和配对。详见 [安装及验证说明](ios/README.md)。
+- 新增独立的 iOS 构建流程，使用 macOS 编译并校验 arm64 IPA，手动从 main 触发时发布预览附件。签名在用户本机完成，不影响 Android 正式版更新和生产服务。需真机复核签名、分屏、大字号、后台恢复及双人同步，暂不支持后台提醒。
+
 ## 2.5.1 · 2026-12-10
 
 - **奖励券入口整合至互动页 & 暖心互动视觉全面升级（`v2.5.1`）**：

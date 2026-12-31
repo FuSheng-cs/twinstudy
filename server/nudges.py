@@ -43,6 +43,12 @@ class RewardPatch(Patch):
     pool_type: RewardPool | None = None
 
 
+class ReorderRewards(Model):
+    reward_ids: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    ] = Field(min_length=1, max_length=200)
+
+
 def require_pair(me):
     if not me["couple_id"]:
         raise HTTPException(409, "请先与学习伙伴配对")
@@ -149,6 +155,49 @@ def create_reward(data: NewReward, conn: Conn, me: Me):
     return {"reward": reward_row(conn, me, rid)}
 
 
+@router.post("/rewards/reorder")
+def reorder_rewards(data: ReorderRewards, conn: Conn, me: Me):
+    require_pair(me)
+    requested_ids = data.reward_ids
+    if len(set(requested_ids)) != len(requested_ids):
+        raise HTTPException(422, "排序列表中存在重复的约定券")
+    placeholders = ",".join("?" for _ in requested_ids)
+    found_rows = conn.execute(
+        f"SELECT id, couple_id, status FROM rewards WHERE id IN ({placeholders})",
+        requested_ids,
+    ).fetchall()
+    found_map = {row["id"]: row for row in found_rows}
+    for rid in requested_ids:
+        row = found_map.get(rid)
+        if row is None:
+            raise HTTPException(404, "约定券不存在")
+        if row["couple_id"] != me["couple_id"]:
+            raise HTTPException(403, "无权操作此约定券")
+        if row["status"] != "available":
+            raise HTTPException(409, "只能调整尚未兑换的约定券顺序")
+    current_ids = [
+        row["id"]
+        for row in conn.execute(
+            """SELECT id FROM rewards
+               WHERE couple_id=? AND status='available'
+               ORDER BY sort_order DESC, created_at DESC, id ASC""",
+            (me["couple_id"],),
+        ).fetchall()
+    ]
+    id_set = set(requested_ids)
+    positions = [idx for idx, rid in enumerate(current_ids) if rid in id_set]
+    new_order = list(current_ids)
+    for pos, rid in zip(positions, requested_ids):
+        new_order[pos] = rid
+    total = len(new_order)
+    for idx, rid in enumerate(new_order):
+        conn.execute(
+            "UPDATE rewards SET sort_order=? WHERE id=? AND couple_id=? AND status='available'",
+            (total - idx, rid, me["couple_id"]),
+        )
+    return rewards(conn, me)
+
+
 @router.patch("/rewards/{reward_id}")
 def edit_reward(reward_id: str, data: RewardPatch, conn: Conn, me: Me):
     reward = reward_row(conn, me, reward_id)
@@ -170,13 +219,13 @@ def edit_reward(reward_id: str, data: RewardPatch, conn: Conn, me: Me):
 def delete_reward(reward_id: str, conn: Conn, me: Me):
     reward = reward_row(conn, me, reward_id)
     if reward["status"] == "redeemed":
-        raise HTTPException(409, "待兑现的约定券请先标记已兑现")
+        raise HTTPException(409, "待兑现的约定券请先确认兑现或撤回")
     changed = conn.execute(
         "DELETE FROM rewards WHERE id=? AND status IN ('available','fulfilled')",
         (reward_id,),
     )
     if changed.rowcount == 0:
-        raise HTTPException(409, "待兑现的约定券请先标记已兑现")
+        raise HTTPException(409, "待兑现的约定券请先确认兑现或撤回")
     return {"ok": True}
 
 
@@ -231,6 +280,48 @@ def redeem(reward_id: str, conn: Conn, me: Me):
         "replacement_reward": reward_row(conn, me, replacement_id),
         "starlight_points": shared_balance if reward["pool_type"] == "shared" else my_balance,
         "my_starlight_points": my_balance,
+        "shared_starlight_points": shared_balance,
+    }
+
+
+@router.post("/rewards/{reward_id}/withdraw")
+def withdraw(reward_id: str, conn: Conn, me: Me):
+    reward = reward_row(conn, me, reward_id)
+    if reward["status"] == "fulfilled":
+        raise HTTPException(409, "已确认兑现的约定券无法撤回")
+    if reward["status"] != "redeemed":
+        raise HTTPException(409, "只能撤回待兑现的约定券")
+    if reward["pool_type"] == "personal" and not reward["redeemed_by"]:
+        raise HTTPException(409, "该约定券缺少兑换人信息，无法撤回")
+    removed = conn.execute(
+        "DELETE FROM rewards WHERE id=? AND couple_id=? AND status='redeemed'",
+        (reward_id, me["couple_id"]),
+    )
+    if removed.rowcount == 0:
+        raise HTTPException(409, "只能撤回待兑现的约定券")
+    cost = reward["cost_points"]
+    if reward["pool_type"] == "shared":
+        conn.execute(
+            "UPDATE couples SET starlight_points=starlight_points+? WHERE id=?",
+            (cost, me["couple_id"]),
+        )
+    else:
+        conn.execute(
+            "UPDATE users SET starlight_points=starlight_points+? WHERE id=?",
+            (cost, reward["redeemed_by"]),
+        )
+    other = db.partner(conn, me)
+    my_balance = db.user_points(conn, me["id"])
+    partner_balance = db.user_points(conn, other["id"]) if other else 0
+    shared_balance = db.growth(conn, me["couple_id"])["shared_starlight_points"]
+    return {
+        "ok": True,
+        "withdrawn_reward": reward,
+        "refunded_points": cost,
+        "pool_type": reward["pool_type"],
+        "starlight_points": shared_balance if reward["pool_type"] == "shared" else my_balance,
+        "my_starlight_points": my_balance,
+        "partner_starlight_points": partner_balance,
         "shared_starlight_points": shared_balance,
     }
 

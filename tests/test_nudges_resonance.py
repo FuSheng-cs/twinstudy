@@ -514,3 +514,160 @@ def test_management_commands_idempotent(client, tmp_path, login, api, monkeypatc
     output = tmp_path / "snapshots"
     manage.main(["backup", "--source", str(config.database_path()), "--directory", str(output), "--keep", "1"])
     assert len(list(output.glob("*.db"))) == 1
+
+
+def test_reward_withdraw_refunds_original_payer_without_changing_tree_xp(api, register, pair, start, clock):
+    a, b = pair()
+    stranger, _ = pair()
+    solo = register()
+
+    # Give A 40 personal points (35m + 5 bonus), B 40 personal points (35m + 5 bonus),
+    # and shared pool 55 points (35m simultaneous overlap + 20 daily bonus).
+    sa, sb = start(a)["id"], start(b)["id"]
+    clock.advance(35 * 60)
+    api("POST", f"/focus/{sa}/finish", a)
+    api("POST", f"/focus/{sb}/finish", b)
+    tree_xp_before = api("GET", "/couple/overview", a)["couple"]["total_starlight_earned"]
+    assert tree_xp_before == 40 + 40 + 55
+
+    personal_coupon = api("POST", "/rewards", a, {"title": "个人奶茶", "cost_points": 25, "pool_type": "personal"}, 201)["reward"]
+    shared_coupon = api("POST", "/rewards", b, {"title": "双人电影", "cost_points": 30, "pool_type": "shared"}, 201)["reward"]
+
+    # Cannot withdraw an unredeemed (available) voucher.
+    api("POST", f"/rewards/{personal_coupon['id']}/withdraw", a, status=409)
+    api("POST", "/rewards/missing/withdraw", a, status=404)
+
+    # A redeems personal voucher -> A drops 40 -> 15, replacement appears on shelf.
+    red_p = api("POST", f"/rewards/{personal_coupon['id']}/redeem", a)
+    assert red_p["my_starlight_points"] == 15
+    repl_p = red_p["replacement_reward"]
+
+    # Stranger & solo cannot withdraw.
+    api("POST", f"/rewards/{personal_coupon['id']}/withdraw", stranger, status=403)
+    api("POST", f"/rewards/{personal_coupon['id']}/withdraw", solo, status=403)
+
+    # Partner B withdraws A's personal voucher -> refunds EXACTLY A (15 -> 40), B stays 40!
+    wd_p = api("POST", f"/rewards/{personal_coupon['id']}/withdraw", b)
+    assert wd_p["ok"] is True
+    assert wd_p["refunded_points"] == 25
+    assert wd_p["pool_type"] == "personal"
+    assert wd_p["my_starlight_points"] == 40  # B unchanged
+    assert wd_p["partner_starlight_points"] == 40  # A refunded
+    assert wd_p["shared_starlight_points"] == 55
+    assert api("GET", "/couple/overview", a)["couple"]["pending_reward_count"] == 0
+    assert api("GET", "/couple/overview", a)["couple"]["total_starlight_earned"] == tree_xp_before
+    # Shelf replacement remains untouched at original sort_order.
+    assert [r["id"] for r in api("GET", "/rewards", a)["rewards"] if r["status"] == "available"] == [
+        shared_coupon["id"],
+        repl_p["id"],
+    ]
+
+    # A redeems personal voucher again and withdraws it directly -> still refunds A, tree XP unchanged.
+    red_p2 = api("POST", f"/rewards/{repl_p['id']}/redeem", a)
+    assert red_p2["my_starlight_points"] == 15
+    wd_p2 = api("POST", f"/rewards/{repl_p['id']}/withdraw", a)
+    assert wd_p2["my_starlight_points"] == 40
+    assert api("GET", "/couple/overview", a)["couple"]["total_starlight_earned"] == tree_xp_before
+
+    # B redeems shared voucher -> shared pool 55 -> 25; A withdraws -> shared pool 25 -> 55.
+    red_s = api("POST", f"/rewards/{shared_coupon['id']}/redeem", b)
+    assert red_s["shared_starlight_points"] == 25
+    assert red_s["my_starlight_points"] == 40
+    wd_s = api("POST", f"/rewards/{shared_coupon['id']}/withdraw", a)
+    assert wd_s["ok"] is True and wd_s["pool_type"] == "shared" and wd_s["refunded_points"] == 30
+    assert wd_s["shared_starlight_points"] == 55
+    assert wd_s["my_starlight_points"] == 40 and wd_s["partner_starlight_points"] == 40
+    assert api("GET", "/couple/overview", a)["couple"]["total_starlight_earned"] == tree_xp_before
+
+    # Fulfilled voucher CANNOT be withdrawn (409).
+    s_repl = red_s["replacement_reward"]
+    api("POST", f"/rewards/{s_repl['id']}/redeem", b)
+    api("POST", f"/rewards/{s_repl['id']}/fulfill", a)
+    api("POST", f"/rewards/{s_repl['id']}/withdraw", b, status=409)
+
+    # After unbinding, former members cannot withdraw old couple's pending vouchers.
+    pending_before_unbind = api("POST", f"/rewards/{red_p2['replacement_reward']['id']}/redeem", a)["reward"]
+    api("POST", "/couple/unbind", a)
+    api("POST", f"/rewards/{pending_before_unbind['id']}/withdraw", a, status=403)
+    api("POST", f"/rewards/{pending_before_unbind['id']}/withdraw", b, status=403)
+
+
+def test_atomic_reward_withdraw_races(api, pair, plan, client, race):
+    a, b = pair()
+    for _ in range(2):
+        api("POST", "/plans/" + plan(a)["id"] + "/toggle", a)
+    r1 = api("POST", "/rewards", a, {"title": "双撤回", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    r2 = api("POST", "/rewards", a, {"title": "撤回兑现竞态", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+
+    api("POST", f"/rewards/{r1['id']}/redeem", a)
+    assert api("GET", "/me", a)["user"]["starlight_points"] == 0
+
+    def post_action(actor, rid, action):
+        return client.post(
+            f"/api/v1/rewards/{rid}/{action}",
+            headers={"Authorization": "Bearer " + actor["token"]},
+        ).status_code
+
+    # Concurrent double withdraw -> first deletes & refunds once, second sees 404 (never double refunds!).
+    assert sorted(race(lambda: post_action(a, r1["id"], "withdraw"), lambda: post_action(b, r1["id"], "withdraw"))) == [200, 404]
+    assert api("GET", "/me", a)["user"]["starlight_points"] == 10
+
+    # Concurrent withdraw vs fulfill -> exactly one succeeds and balance stays consistent.
+    api("POST", f"/rewards/{r2['id']}/redeem", a)
+    assert api("GET", "/me", a)["user"]["starlight_points"] == 0
+    results = sorted(race(lambda: post_action(a, r2["id"], "withdraw"), lambda: post_action(b, r2["id"], "fulfill")))
+    assert results[0] == 200 and results[1] in (404, 409)
+    rows = [r for r in api("GET", "/rewards", a)["rewards"] if r["id"] == r2["id"]]
+    bal = api("GET", "/me", a)["user"]["starlight_points"]
+    if rows:
+        assert rows[0]["status"] == "fulfilled" and bal == 0
+    else:
+        assert bal == 10
+
+
+def test_reward_reorder_full_subset_and_validation(api, register, pair, start, clock):
+    solo = register()
+    a, b = pair()
+    stranger, _ = pair()
+
+    # Unpaired cannot reorder.
+    api("POST", "/rewards/reorder", solo, {"reward_ids": ["x"]}, 409)
+
+    r1 = api("POST", "/rewards", a, {"title": "P1", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    r2 = api("POST", "/rewards", a, {"title": "S1", "cost_points": 10, "pool_type": "shared"}, 201)["reward"]
+    r3 = api("POST", "/rewards", b, {"title": "P2", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    r4 = api("POST", "/rewards", b, {"title": "S2", "cost_points": 10, "pool_type": "shared"}, 201)["reward"]
+    # Initial order (DESC): [S2, P2, S1, P1]
+    assert [r["title"] for r in api("GET", "/rewards", a)["rewards"]] == ["S2", "P2", "S1", "P1"]
+
+    # Validation errors.
+    api("POST", "/rewards/reorder", a, {"reward_ids": []}, 422)
+    api("POST", "/rewards/reorder", a, {"reward_ids": [r1["id"], r1["id"]]}, 422)
+    api("POST", "/rewards/reorder", a, {"reward_ids": ["missing"]}, 404)
+    api("POST", "/rewards/reorder", stranger, {"reward_ids": [r1["id"]]}, 403)
+
+    # Full-shelf reorder -> [P1, S2, P2, S1] visible identically to both partners.
+    reordered = api("POST", "/rewards/reorder", a, {"reward_ids": [r1["id"], r4["id"], r3["id"], r2["id"]]})
+    assert [r["title"] for r in reordered["rewards"] if r["status"] == "available"] == ["P1", "S2", "P2", "S1"]
+    assert [r["title"] for r in api("GET", "/rewards", b)["rewards"] if r["status"] == "available"] == ["P1", "S2", "P2", "S1"]
+
+    # Filtered subset reorder (swap only personal items [P1, P2] -> [P2, P1]) preserves shared items' exact positions!
+    subset = api("POST", "/rewards/reorder", b, {"reward_ids": [r3["id"], r1["id"]]})
+    assert [r["title"] for r in subset["rewards"] if r["status"] == "available"] == ["P2", "S2", "P1", "S1"]
+
+    # Redeeming a reordered voucher replenishes in its NEW slot, and creating a new voucher goes to top.
+    sa = start(a)["id"]
+    clock.advance(10 * 60)
+    api("POST", f"/focus/{sa}/finish", a)
+    red = api("POST", f"/rewards/{r1['id']}/redeem", a)
+    assert red["replacement_reward"]["sort_order"] == 2
+    # Redeemed voucher cannot be passed to reorder.
+    api("POST", "/rewards/reorder", a, {"reward_ids": [r1["id"]]}, 409)
+    newest = api("POST", "/rewards", a, {"title": "NEW", "cost_points": 10, "pool_type": "personal"}, 201)["reward"]
+    shelf = [r["title"] for r in api("GET", "/rewards", a)["rewards"] if r["status"] == "available"]
+    assert shelf == ["NEW", "P2", "S2", "P1", "S1"]
+    assert newest["sort_order"] == 5
+
+    # Unbound caller cannot reorder.
+    api("POST", "/couple/unbind", a)
+    api("POST", "/rewards/reorder", a, {"reward_ids": [r2["id"]]}, 409)

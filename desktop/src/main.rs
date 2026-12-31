@@ -1451,8 +1451,13 @@ impl TwinStudyApp {
                                 editing_id: Some(todo.id),
                                 title: todo.title,
                                 category: todo.category,
-                                target_minutes: todo.target_minutes.clamp(5, 240),
+                                target_minutes: if todo.target_minutes < 5 {
+                                    25
+                                } else {
+                                    todo.target_minutes.clamp(5, 240)
+                                },
                                 is_free_mode: todo.prefer_free_mode,
+                                was_free_mode: todo.prefer_free_mode,
                                 note: todo.note,
                             };
                             guard.state.view = AppView::AddTodo;
@@ -1469,15 +1474,17 @@ impl TwinStudyApp {
                         continue;
                     }
                     let ed = guard.state.editing_todo.clone();
-                    let note = if ed.is_free_mode {
-                        "[free]".to_string()
-                    } else {
-                        String::new()
-                    };
+                    let note = ed.note.replace("[free]", "").trim().to_string();
                     let target_minutes = if ed.is_free_mode {
-                        25
+                        0
                     } else {
                         ed.target_minutes.clamp(5, 240)
+                    };
+                    let timer_mode_str = if ed.is_free_mode { "free" } else { "pomodoro" };
+                    let timer_mode_opt = if ed.is_free_mode || ed.was_free_mode {
+                        Some(timer_mode_str.to_string())
+                    } else {
+                        None
                     };
 
                     let gen = guard.session_gen;
@@ -1494,6 +1501,7 @@ impl TwinStudyApp {
                                     title: Some(title),
                                     category: Some(ed.category),
                                     target_minutes: Some(target_minutes),
+                                    timer_mode: timer_mode_opt,
                                     note: Some(note),
                                 },
                             });
@@ -1508,6 +1516,11 @@ impl TwinStudyApp {
                                     category: ed.category,
                                     scope: "personal".to_string(),
                                     target_minutes,
+                                    timer_mode: if ed.is_free_mode {
+                                        Some("free".to_string())
+                                    } else {
+                                        None
+                                    },
                                     due_date: today.clone(),
                                     note,
                                 },
@@ -1523,6 +1536,7 @@ impl TwinStudyApp {
                                 t.category = ed.category;
                                 t.target_minutes = target_minutes;
                                 t.prefer_free_mode = ed.is_free_mode;
+                                t.timer_mode = timer_mode_str.to_string();
                                 t.note = note;
                             }
                         } else {
@@ -1541,6 +1555,7 @@ impl TwinStudyApp {
                                 created_at: (now_ms as f64) / 1000.0,
                                 is_local_only: true,
                                 prefer_free_mode: ed.is_free_mode,
+                                timer_mode: timer_mode_str.to_string(),
                             };
                             guard.state.local_todos.push(new_item);
                         }
@@ -2908,20 +2923,21 @@ fn upload_local_todos(
             category: item.category.clone(),
             scope: "personal".to_string(),
             target_minutes: if item.prefer_free_mode {
-                25
+                0
             } else {
                 item.target_minutes.clamp(5, 240)
+            },
+            timer_mode: if item.prefer_free_mode {
+                Some("free".to_string())
+            } else {
+                None
             },
             due_date: if item.due_date.is_empty() {
                 today.to_string()
             } else {
                 item.due_date.clone()
             },
-            note: if item.prefer_free_mode {
-                "[free]".to_string()
-            } else {
-                item.note.clone()
-            },
+            note: item.note.replace("[free]", "").trim().to_string(),
         };
         let idem = Uuid::new_v4().to_string();
         if client.create_plan(token, &req, Some(&idem)).is_ok() {

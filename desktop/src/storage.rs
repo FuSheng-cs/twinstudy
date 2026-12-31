@@ -106,14 +106,14 @@ impl StorageStore {
     }
 
     pub fn load_local_todos(&self) -> Vec<TodoItem> {
-        let mut items: Vec<TodoItem> = self.read_json_or_default(FILE_LOCAL_TODOS);
-        for item in &mut items {
-            item.is_local_only = true;
-            if item.note.contains("[free]") {
-                item.prefer_free_mode = true;
-            }
-        }
+        let items: Vec<TodoItem> = self.read_json_or_default(FILE_LOCAL_TODOS);
         items
+            .into_iter()
+            .map(|mut item| {
+                item.is_local_only = true;
+                item.normalize_flags()
+            })
+            .collect()
     }
 
     pub fn save_local_todos(&self, todos: &[TodoItem]) -> io::Result<()> {
@@ -297,7 +297,7 @@ mod tests {
         store.clear_break_state().unwrap();
         assert!(store.load_break_state().is_none());
 
-        // Local todos roundtrip
+        // Local todos roundtrip (legacy [free] note + first-class timer_mode)
         let todo = TodoItem {
             id: "local-123".to_string(),
             couple_id: None,
@@ -313,12 +313,33 @@ mod tests {
             created_at: 100.0,
             is_local_only: true,
             prefer_free_mode: false,
+            timer_mode: "pomodoro".to_string(),
         };
-        store.save_local_todos(&[todo]).unwrap();
+        let todo_first_class = TodoItem {
+            id: "local-456".to_string(),
+            couple_id: None,
+            creator_id: "local".to_string(),
+            scope: "personal".to_string(),
+            title: "自由复盘".to_string(),
+            category: "其他".to_string(),
+            target_minutes: 0,
+            due_date: "2026-12-06".to_string(),
+            note: String::new(),
+            my_completed: false,
+            partner_completed: false,
+            created_at: 101.0,
+            is_local_only: true,
+            prefer_free_mode: true,
+            timer_mode: "free".to_string(),
+        };
+        store.save_local_todos(&[todo, todo_first_class]).unwrap();
         let todos = store.load_local_todos();
-        assert_eq!(todos.len(), 1);
+        assert_eq!(todos.len(), 2);
         assert!(todos[0].is_local_only);
         assert!(todos[0].prefer_free_mode);
+        assert_eq!(todos[0].timer_mode, "free");
+        assert!(todos[1].prefer_free_mode);
+        assert_eq!(todos[1].timer_mode, "free");
 
         // Pending settlement roundtrip + clear
         let pending = PendingFocusSettlement {

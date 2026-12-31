@@ -28,7 +28,9 @@ struct Overview: Decodable {
 struct Plan: Identifiable, Decodable {
     let id, title, scope: String
     let target_minutes: Int
+    let timer_mode: String?
     let my_completed, partner_completed: Bool
+    var isFree: Bool { timer_mode == "free" }
 }
 struct Agenda: Decodable {
     let my_tasks, shared_tasks, partner_tasks: [Plan]
@@ -40,6 +42,9 @@ struct Note: Identifiable, Decodable {
 struct Reward: Identifiable, Decodable {
     let id, title, status, pool_type: String
     let cost_points: Int
+    let sort_order: Int?
+    let redeemed_by: String?
+    let redeemed_by_name: String?
 }
 struct Inbox: Decodable { let items: [Note] }
 struct Shelf: Decodable { let rewards: [Reward] }

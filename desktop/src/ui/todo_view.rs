@@ -1105,6 +1105,7 @@ mod tests {
             created_at: 0.0,
             is_local_only: true,
             prefer_free_mode: free,
+            timer_mode: if free { "free" } else { "pomodoro" }.to_string(),
         }
     }
 

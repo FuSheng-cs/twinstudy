@@ -30,8 +30,13 @@ def seed_demo(password: str):
         day = db.local_date(db.now()).isoformat()
         if not conn.execute("SELECT 1 FROM plans WHERE couple_id=? AND due_date=? AND title=?",
                             (cid, day, "一起读书")).fetchone():
-            conn.execute("INSERT INTO plans VALUES (?,?,?,?,?,?,?,?,?,?)",
-                         (db.new_id(), cid, first["id"], "shared", "一起读书", "阅读", 45, day, "", db.now()))
+            conn.execute(
+                """INSERT INTO plans(
+                       id,couple_id,creator_id,scope,title,category,
+                       target_minutes,due_date,note,created_at,timer_mode
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,'pomodoro')""",
+                (db.new_id(), cid, first["id"], "shared", "一起读书", "阅读", 45, day, "", db.now()),
+            )
     print("演示账号 demo_sun、demo_moon 已就绪")
 
 

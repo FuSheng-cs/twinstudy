@@ -297,8 +297,12 @@ fun FocusRoomContent(
     fun selectPlan(plan: PlanTask) {
         selectedPlanId = plan.id
         subject = plan.title.take(40)
-        plannedMinutes = plan.targetMinutes.coerceIn(1, 240)
-        selectedMode = "pomodoro"
+        if (plan.isFreeTimer) {
+            selectedMode = "free"
+        } else {
+            selectedMode = "pomodoro"
+            plannedMinutes = plan.targetMinutes.coerceIn(1, 240)
+        }
     }
 
     LaunchedEffect(initialPlanId, uiState.plans) {
@@ -697,7 +701,11 @@ fun FocusRoomContent(
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
                                                         Text(
-                                                            text = "${task.title} · ${task.targetMinutes}m",
+                                                            text = if (task.isFreeTimer) {
+                                                                "${task.title} · 自由计时"
+                                                            } else {
+                                                                "${task.title} · ${task.targetMinutes}m"
+                                                            },
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.widthIn(max = 180.dp)

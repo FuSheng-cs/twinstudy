@@ -109,25 +109,39 @@ data class PlanTask(
     val note: String,
     val myCompleted: Boolean,
     val partnerCompleted: Boolean,
-    val createdAt: Double
+    val createdAt: Double,
+    val timerMode: String = "pomodoro"
 ) {
     val isShared: Boolean get() = scope == "shared"
+    val isFreeTimer: Boolean get() = timerMode == "free"
 
     companion object {
-        fun fromJson(obj: JSONObject): PlanTask = PlanTask(
-            id = obj.optString("id", ""),
-            coupleId = obj.optNullableString("couple_id"),
-            creatorId = obj.optString("creator_id", ""),
-            scope = obj.optString("scope", "personal"),
-            title = obj.optString("title", ""),
-            category = obj.optString("category", "其他"),
-            targetMinutes = obj.optInt("target_minutes", 45),
-            dueDate = obj.optString("due_date", ""),
-            note = obj.optString("note", ""),
-            myCompleted = obj.optBoolean("my_completed", false),
-            partnerCompleted = obj.optBoolean("partner_completed", false),
-            createdAt = obj.optDouble("created_at", 0.0)
-        )
+        fun fromJson(obj: JSONObject): PlanTask {
+            val note = obj.optString("note", "")
+            val rawMode = obj.optString("timer_mode", "").trim().lowercase()
+            val resolvedMode = when {
+                rawMode == "free" -> "free"
+                rawMode == "pomodoro" -> "pomodoro"
+                note.contains("[free]") -> "free"
+                else -> "pomodoro"
+            }
+            val defaultMinutes = if (resolvedMode == "free") 0 else 45
+            return PlanTask(
+                id = obj.optString("id", ""),
+                coupleId = obj.optNullableString("couple_id"),
+                creatorId = obj.optString("creator_id", ""),
+                scope = obj.optString("scope", "personal"),
+                title = obj.optString("title", ""),
+                category = obj.optString("category", "其他"),
+                targetMinutes = obj.optInt("target_minutes", defaultMinutes),
+                dueDate = obj.optString("due_date", ""),
+                note = note,
+                myCompleted = obj.optBoolean("my_completed", false),
+                partnerCompleted = obj.optBoolean("partner_completed", false),
+                createdAt = obj.optDouble("created_at", 0.0),
+                timerMode = resolvedMode
+            )
+        }
     }
 }
 
@@ -215,6 +229,24 @@ data class RedeemRewardResult(
     val replacementReward: RewardCoupon?,
     val starlightPoints: Int
 )
+
+data class WithdrawRewardResult(
+    val refundedPoints: Int,
+    val poolType: String,
+    val myStarlightPoints: Int,
+    val partnerStarlightPoints: Int,
+    val sharedStarlightPoints: Int
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): WithdrawRewardResult = WithdrawRewardResult(
+            refundedPoints = obj.optInt("refunded_points", 0),
+            poolType = obj.optString("pool_type", "personal").ifBlank { "personal" },
+            myStarlightPoints = obj.optInt("my_starlight_points", 0),
+            partnerStarlightPoints = obj.optInt("partner_starlight_points", 0),
+            sharedStarlightPoints = obj.optInt("shared_starlight_points", 0)
+        )
+    }
+}
 
 data class CoupleSummary(
     val id: String,
@@ -643,6 +675,43 @@ object RewardCatalog {
     fun pendingCount(rewards: List<RewardCoupon>): Int = rewards.count { it.isRedeemed }
 
     fun fulfilledCount(rewards: List<RewardCoupon>): Int = rewards.count { it.isFulfilled }
+
+    fun moveItem(list: List<RewardCoupon>, fromIndex: Int, toIndex: Int): List<RewardCoupon> {
+        if (fromIndex == toIndex || fromIndex !in list.indices || toIndex !in list.indices) {
+            return list
+        }
+        val mutable = list.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        return mutable
+    }
+
+    fun applyLocalShelfOrder(
+        allRewards: List<RewardCoupon>,
+        orderedSubsetIds: List<String>
+    ): List<RewardCoupon> {
+        if (orderedSubsetIds.size < 2 || orderedSubsetIds.toSet().size != orderedSubsetIds.size) {
+            return allRewards
+        }
+        val currentShelfIds = availableShelf(allRewards).map { it.id }
+        val subsetSet = orderedSubsetIds.toSet()
+        if (!subsetSet.all { it in currentShelfIds }) {
+            return allRewards
+        }
+        val positions = currentShelfIds.indices.filter { currentShelfIds[it] in subsetSet }
+        if (positions.size != orderedSubsetIds.size) {
+            return allRewards
+        }
+        val newOrder = currentShelfIds.toMutableList()
+        positions.zip(orderedSubsetIds).forEach { (pos, id) ->
+            newOrder[pos] = id
+        }
+        val sortById = newOrder.mapIndexed { idx, id -> id to (newOrder.size - idx) }.toMap()
+        return allRewards.map { coupon ->
+            val nextSort = sortById[coupon.id]
+            if (coupon.isAvailable && nextSort != null) coupon.copy(sortOrder = nextSort) else coupon
+        }
+    }
 }
 
 object PlanFiltering {

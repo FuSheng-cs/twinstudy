@@ -4,6 +4,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
@@ -50,21 +58,29 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -146,6 +162,12 @@ fun RewardsScreen(
         onFulfillReward = { reward ->
             scope.launch { repository.fulfillReward(reward) }
         },
+        onWithdrawReward = { reward ->
+            scope.launch { repository.withdrawReward(reward) }
+        },
+        onReorderRewards = { orderedIds ->
+            scope.launch { repository.reorderRewards(orderedIds) }
+        },
         onDeleteReward = { reward ->
             scope.launch { repository.deleteReward(reward) }
         },
@@ -173,6 +195,8 @@ fun RewardsContent(
     onRefresh: () -> Unit = {},
     onRedeemReward: (RewardCoupon) -> Unit = {},
     onFulfillReward: (RewardCoupon) -> Unit = {},
+    onWithdrawReward: (RewardCoupon) -> Unit = {},
+    onReorderRewards: (List<String>) -> Unit = {},
     onDeleteReward: (RewardCoupon) -> Unit = {},
     onSubmitReward: (editingId: String?, title: String, desc: String, cost: Int, poolType: String, onSuccess: () -> Unit) -> Unit = { _, _, _, _, _, _ -> }
 ) {
@@ -181,6 +205,13 @@ fun RewardsContent(
     var selectedVaultFilter by rememberSaveable { mutableStateOf(RedeemedPoolFilter.ALL) }
     var editorState by remember { mutableStateOf<RewardEditorState?>(null) }
     var deletingReward by remember { mutableStateOf<RewardCoupon?>(null) }
+    var withdrawingReward by remember { mutableStateOf<RewardCoupon?>(null) }
+
+    val lazyListState = rememberLazyListState()
+    var draggingRewardId by remember { mutableStateOf<String?>(null) }
+    var dragDeltaY by remember { mutableFloatStateOf(0f) }
+    var dragShelfSnapshot by remember { mutableStateOf<List<RewardCoupon>?>(null) }
+    var dragInitialIds by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val isPaired = uiState.overview?.couple != null
     val myUserId = uiState.overview?.me?.profile?.id.orEmpty()
@@ -202,16 +233,87 @@ fun RewardsContent(
         if (!isPaired) {
             editorState = null
             deletingReward = null
+            withdrawingReward = null
         }
+    }
+
+    LaunchedEffect(isPaired, selectedTab, selectedPoolFilter) {
+        draggingRewardId = null
+        dragDeltaY = 0f
+        dragShelfSnapshot = null
+        dragInitialIds = emptyList()
     }
 
     val allRewards = rewardsResp?.rewards.orEmpty()
     val allShelfRewards = RewardCatalog.availableShelf(allRewards, RewardPoolFilter.ALL)
     val filteredShelfRewards = RewardCatalog.availableShelf(allRewards, selectedPoolFilter)
+    val displayedShelfRewards = dragShelfSnapshot ?: filteredShelfRewards
+    val canReorderShelf = displayedShelfRewards.size >= 2 && !uiState.isRewardsBusy
     val allVaultRewards = RewardCatalog.redeemedVault(allRewards, RedeemedPoolFilter.ALL)
     val filteredVaultRewards = RewardCatalog.redeemedVault(allRewards, selectedVaultFilter)
     val pendingCount = RewardCatalog.pendingCount(allRewards)
     val fulfilledCount = RewardCatalog.fulfilledCount(allRewards)
+
+    val checkAndSwapDraggedItem: () -> Unit = {
+        val currentId = draggingRewardId
+        val list = dragShelfSnapshot
+        if (currentId != null && list != null) {
+            val fromIndex = list.indexOfFirst { it.id == currentId }
+            if (fromIndex >= 0) {
+                val layoutInfo = lazyListState.layoutInfo
+                val spacing = layoutInfo.mainAxisItemSpacing
+                val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == currentId }
+                if (draggedInfo != null) {
+                    val draggedCenterY = draggedInfo.offset + draggedInfo.size / 2f + dragDeltaY
+                    val nextSwap = if (fromIndex < list.lastIndex) {
+                        val nextId = list[fromIndex + 1].id
+                        layoutInfo.visibleItemsInfo.firstOrNull { it.key == nextId }
+                            ?.takeIf { draggedCenterY > it.offset + it.size / 2f }
+                    } else null
+                    val prevSwap = if (nextSwap == null && fromIndex > 0) {
+                        val prevId = list[fromIndex - 1].id
+                        layoutInfo.visibleItemsInfo.firstOrNull { it.key == prevId }
+                            ?.takeIf { draggedCenterY < it.offset + it.size / 2f }
+                    } else null
+                    if (nextSwap != null) {
+                        dragShelfSnapshot = RewardCatalog.moveItem(list, fromIndex, fromIndex + 1)
+                        dragDeltaY -= (nextSwap.size + spacing)
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    } else if (prevSwap != null) {
+                        dragShelfSnapshot = RewardCatalog.moveItem(list, fromIndex, fromIndex - 1)
+                        dragDeltaY += (prevSwap.size + spacing)
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(draggingRewardId) {
+        val activeId = draggingRewardId ?: return@LaunchedEffect
+        val threshold = 140f
+        while (draggingRewardId == activeId) {
+            val layoutInfo = lazyListState.layoutInfo
+            val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId }
+            if (draggedInfo != null) {
+                val topEdge = draggedInfo.offset + dragDeltaY
+                val bottomEdge = topEdge + draggedInfo.size
+                val scrollStep = when {
+                    topEdge < layoutInfo.viewportStartOffset + threshold -> -14f
+                    bottomEdge > layoutInfo.viewportEndOffset - threshold -> 14f
+                    else -> 0f
+                }
+                if (scrollStep != 0f) {
+                    val consumed = lazyListState.scrollBy(scrollStep)
+                    if (consumed != 0f) {
+                        dragDeltaY += consumed
+                        checkAndSwapDraggedItem()
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -258,6 +360,7 @@ fun RewardsContent(
         )
 
         LazyColumn(
+            state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
@@ -329,7 +432,7 @@ fun RewardsContent(
                                         fontSize = 17.sp
                                     )
                                     Text(
-                                        text = "兑换后原券移入「已兑券夹」，并在原位自动补新",
+                                        text = "拖动左侧图标或长按调序 · 兑后原位补新",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TwinColors.InkSecondary,
                                         maxLines = 2,
@@ -409,7 +512,7 @@ fun RewardsContent(
                         }
                     }
 
-                    if (filteredShelfRewards.isEmpty()) {
+                    if (displayedShelfRewards.isEmpty()) {
                         item(key = "shelf_empty") {
                             TwinEmptyState(
                                 emoji = if (selectedPoolFilter == RewardPoolFilter.SHARED) "🌟" else "🎟️",
@@ -432,13 +535,54 @@ fun RewardsContent(
                             )
                         }
                     } else {
-                        items(filteredShelfRewards, key = { it.id }) { reward ->
+                        items(displayedShelfRewards, key = { it.id }) { reward ->
+                            val isDragging = draggingRewardId == reward.id
                             ShelfRewardCard(
                                 reward = reward,
                                 myPoints = myPoints,
                                 sharedPoints = sharedPoints,
                                 isBusy = uiState.isRewardsBusy,
+                                canReorder = canReorderShelf,
+                                isDragging = isDragging,
+                                dragOffsetY = if (isDragging) dragDeltaY else 0f,
                                 haptics = haptics,
+                                onDragStart = {
+                                    if (canReorderShelf && draggingRewardId == null) {
+                                        val snapshot = filteredShelfRewards
+                                        draggingRewardId = reward.id
+                                        dragDeltaY = 0f
+                                        dragShelfSnapshot = snapshot
+                                        dragInitialIds = snapshot.map { it.id }
+                                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                    }
+                                },
+                                onDragBy = { deltaY ->
+                                    if (draggingRewardId == reward.id) {
+                                        dragDeltaY += deltaY
+                                        checkAndSwapDraggedItem()
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (draggingRewardId == reward.id) {
+                                        val finalIds = dragShelfSnapshot?.map { it.id }.orEmpty()
+                                        val initialIds = dragInitialIds
+                                        draggingRewardId = null
+                                        dragDeltaY = 0f
+                                        dragShelfSnapshot = null
+                                        dragInitialIds = emptyList()
+                                        if (finalIds.size >= 2 && finalIds != initialIds) {
+                                            onReorderRewards(finalIds)
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    if (draggingRewardId == reward.id) {
+                                        draggingRewardId = null
+                                        dragDeltaY = 0f
+                                        dragShelfSnapshot = null
+                                        dragInitialIds = emptyList()
+                                    }
+                                },
                                 onRedeem = {
                                     haptics.perform(TwinHapticEvent.FOCUS_SETTLE)
                                     onRedeemReward(reward)
@@ -457,11 +601,15 @@ fun RewardsContent(
                                     haptics.perform(TwinHapticEvent.TAP_LIGHT)
                                     deletingReward = reward
                                 },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = TwinMotion.standard(),
-                                    placementSpec = TwinMotion.standard(),
-                                    fadeOutSpec = TwinMotion.exit()
-                                )
+                                modifier = if (isDragging) {
+                                    Modifier.zIndex(1f)
+                                } else {
+                                    Modifier.animateItem(
+                                        fadeInSpec = TwinMotion.standard(),
+                                        placementSpec = TwinMotion.standard(),
+                                        fadeOutSpec = TwinMotion.exit()
+                                    )
+                                }
                             )
                         }
                     }
@@ -568,6 +716,10 @@ fun RewardsContent(
                                     haptics.perform(TwinHapticEvent.FOCUS_SETTLE)
                                     onFulfillReward(reward)
                                 },
+                                onWithdraw = {
+                                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                    withdrawingReward = reward
+                                },
                                 onRelist = {
                                     haptics.perform(TwinHapticEvent.TAP_LIGHT)
                                     editorState = RewardEditorState(
@@ -621,6 +773,49 @@ fun RewardsContent(
                 }
             )
         }
+    }
+
+    val toWithdraw = withdrawingReward
+    if (toWithdraw != null) {
+        val payerLabel = when {
+            toWithdraw.redeemedBy != null && toWithdraw.redeemedBy == myUserId -> "你"
+            !toWithdraw.redeemedByName.isNullOrBlank() -> toWithdraw.redeemedByName
+            else -> "伴侣"
+        }
+        val refundTargetText = when {
+            toWithdraw.isSharedPool -> "共同星光池"
+            toWithdraw.redeemedBy == myUserId -> "你的个人星光池"
+            else -> "$payerLabel 的个人星光池"
+        }
+        AlertDialog(
+            onDismissRequest = { withdrawingReward = null },
+            containerColor = TwinColors.BgCanvas,
+            title = { Text("撤回「${toWithdraw.title}」？") },
+            text = {
+                Text("撤回后将退还 ${toWithdraw.costPoints}✨ 至$refundTargetText，该待兑现记录会被移除。")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isRewardsBusy,
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.WARNING_REJECT)
+                        val target = toWithdraw
+                        withdrawingReward = null
+                        onWithdrawReward(target)
+                    }
+                ) {
+                    Text("确认撤回", color = TwinColors.CoralPartner, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    withdrawingReward = null
+                }) {
+                    Text("保留", color = TwinColors.SagePrimary)
+                }
+            }
+        )
     }
 
     val toDelete = deletingReward
@@ -902,116 +1097,202 @@ private fun ShelfRewardCard(
     myPoints: Int,
     sharedPoints: Int,
     isBusy: Boolean,
+    canReorder: Boolean,
+    isDragging: Boolean,
+    dragOffsetY: Float,
     haptics: TwinHapticPerformer,
+    onDragStart: () -> Unit,
+    onDragBy: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
     onRedeem: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember(reward.id) { mutableStateOf(false) }
+    var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragBy by rememberUpdatedState(onDragBy)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
+    val handleWidthPx = with(LocalDensity.current) { 40.dp.toPx() }
     val poolBalance = if (reward.isSharedPool) sharedPoints else myPoints
     val canRedeem = reward.isAvailable && poolBalance >= reward.costPoints
-    TwinCard(
-        modifier = modifier,
-        borderColor = if (reward.isSharedPool) TwinColors.AmberStarlight.copy(alpha = 0.35f) else TwinColors.BorderSubtle,
-        contentPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 14.dp, bottom = 14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = reward.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                RewardBadgeRow(reward = reward)
-                if (reward.description.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = reward.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { itemCoords = it }
+            .pointerInput(reward.id, canReorder) {
+                if (!canReorder) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startedOnHandle = down.position.x <= handleWidthPx
+                    val dragStartChange = if (startedOnHandle) {
+                        awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                            change.consume()
+                        }
+                    } else {
+                        awaitLongPressOrCancellation(down.id)
+                    } ?: return@awaitEachGesture
+                    var lastRootY = itemCoords?.localToRoot(dragStartChange.position)?.y
+                        ?: dragStartChange.position.y
+                    latestOnDragStart()
+                    var finishedNormally = false
+                    try {
+                        finishedNormally = verticalDrag(dragStartChange.id) { change ->
+                            val currentRootY = itemCoords?.localToRoot(change.position)?.y
+                                ?: change.position.y
+                            val deltaY = currentRootY - lastRootY
+                            lastRootY = currentRootY
+                            if (deltaY != 0f) {
+                                latestOnDragBy(deltaY)
+                            }
+                            change.consume()
+                        }
+                    } finally {
+                        if (finishedNormally) {
+                            latestOnDragEnd()
+                        } else {
+                            latestOnDragCancel()
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                val poolVerb = if (reward.isSharedPool) "扣共同池" else "扣个人积分"
-                Text(
-                    text = "$poolVerb · 由 ${reward.creatorName.ifBlank { "伴侣" }} 上架",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = TwinColors.InkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val activeBtnColor = if (reward.isSharedPool) TwinColors.AmberStarlight else TwinColors.SagePrimary
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (canRedeem) activeBtnColor else TwinColors.SurfaceMuted,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = canRedeem && !isBusy, onClick = onRedeem)
-                ) {
-                    Text(
-                        text = when {
-                            canRedeem -> "兑换"
-                            reward.isSharedPool -> "共同不足"
-                            else -> "个人不足"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (canRedeem) Color.White else TwinColors.InkSecondary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-                Box {
-                    IconButton(
-                        onClick = {
-                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
-                            menuOpen = true
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier.size(32.dp)
+    ) {
+        TwinCard(
+            modifier = Modifier.graphicsLayer {
+                translationY = if (isDragging) dragOffsetY else 0f
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+                shadowElevation = if (isDragging) 12.dp.toPx() else 0f
+            },
+            containerColor = if (isDragging) TwinColors.SurfaceCard else TwinColors.SurfaceCard,
+            borderColor = when {
+                isDragging -> TwinColors.SagePrimary.copy(alpha = 0.65f)
+                reward.isSharedPool -> TwinColors.AmberStarlight.copy(alpha = 0.35f)
+                else -> TwinColors.BorderSubtle
+            },
+            contentPadding = PaddingValues(
+                start = if (canReorder) 4.dp else 14.dp,
+                end = 10.dp,
+                top = 14.dp,
+                bottom = 14.dp
+            )
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (canReorder) {
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(44.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "管理约定券",
-                            tint = TwinColors.InkSecondary,
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "拖动调整顺序",
+                            tint = if (isDragging) TwinColors.SagePrimary else TwinColors.InkTertiary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        containerColor = TwinColors.SurfaceCard
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = reward.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    RewardBadgeRow(reward = reward)
+                    if (reward.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = reward.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val poolVerb = if (reward.isSharedPool) "扣共同池" else "扣个人积分"
+                    Text(
+                        text = "$poolVerb · 由 ${reward.creatorName.ifBlank { "伴侣" }} 上架",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = TwinColors.InkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val activeBtnColor = if (reward.isSharedPool) TwinColors.AmberStarlight else TwinColors.SagePrimary
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (canRedeem) activeBtnColor else TwinColors.SurfaceMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = canRedeem && !isBusy && !isDragging, onClick = onRedeem)
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("编辑约定") },
-                            onClick = {
-                                menuOpen = false
-                                onEdit()
-                            }
+                        Text(
+                            text = when {
+                                canRedeem -> "兑换"
+                                reward.isSharedPool -> "共同不足"
+                                else -> "个人不足"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (canRedeem) Color.White else TwinColors.InkSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                         )
-                        DropdownMenuItem(
-                            text = { Text("删除约定", color = TwinColors.ErrorRed) },
+                    }
+
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box {
+                        IconButton(
                             onClick = {
-                                menuOpen = false
-                                onDelete()
-                            }
-                        )
+                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                menuOpen = true
+                            },
+                            enabled = !isBusy && !isDragging,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "管理约定券",
+                                tint = TwinColors.InkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            containerColor = TwinColors.SurfaceCard
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("编辑约定") },
+                                onClick = {
+                                    menuOpen = false
+                                    onEdit()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除约定", color = TwinColors.ErrorRed) },
+                                onClick = {
+                                    menuOpen = false
+                                    onDelete()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1027,6 +1308,7 @@ private fun VaultRewardCard(
     isBusy: Boolean,
     haptics: TwinHapticPerformer,
     onFulfill: () -> Unit,
+    onWithdraw: () -> Unit,
     onRelist: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -1048,14 +1330,10 @@ private fun VaultRewardCard(
             reward.isSharedPool -> TwinColors.AmberStarlight.copy(alpha = 0.25f)
             else -> TwinColors.BorderSubtle
         },
-        contentPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 14.dp, bottom = 14.dp)
+        contentPadding = PaddingValues(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        if (reward.isRedeemed) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = reward.title,
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
@@ -1074,18 +1352,10 @@ private fun VaultRewardCard(
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                val stateHint = if (reward.isRedeemed) {
-                    if (redeemedTime != null) {
-                        "$redeemedByLabel 于 $redeemedTime 兑换 · 待兑现"
-                    } else {
-                        "已由 $redeemedByLabel 兑换 · 待兑现"
-                    }
+                val stateHint = if (redeemedTime != null) {
+                    "$redeemedByLabel 于 $redeemedTime 兑换 · 待兑现"
                 } else {
-                    if (fulfilledTime != null) {
-                        "$redeemedByLabel 兑换 · $fulfilledTime 已兑现 💛"
-                    } else {
-                        "$redeemedByLabel 兑换 · 已兑现 💛"
-                    }
+                    "已由 $redeemedByLabel 兑换 · 待兑现"
                 }
                 Text(
                     text = stateHint,
@@ -1093,34 +1363,107 @@ private fun VaultRewardCard(
                         fontSize = 11.sp,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = if (reward.isRedeemed) TwinColors.CoralPartner else TwinColors.SagePrimary,
+                    color = TwinColors.CoralPartner,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (reward.isRedeemed) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TwinColors.SurfaceCard,
+                        border = BorderStroke(1.dp, TwinColors.BorderSubtle),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isBusy, onClick = onWithdraw)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "撤回兑换",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TwinColors.InkSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = TwinColors.CoralPartner,
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = !isBusy, onClick = onFulfill)
                     ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "确认兑现",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = reward.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    RewardBadgeRow(reward = reward)
+                    if (reward.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "确认兑现",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            text = reward.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val stateHint = if (fulfilledTime != null) {
+                        "$redeemedByLabel 兑换 · $fulfilledTime 已兑现 💛"
+                    } else {
+                        "$redeemedByLabel 兑换 · 已兑现 💛"
+                    }
+                    Text(
+                        text = stateHint,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = TwinColors.SagePrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = TwinColors.SageContainer

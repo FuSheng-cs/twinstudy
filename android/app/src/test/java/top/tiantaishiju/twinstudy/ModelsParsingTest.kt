@@ -531,4 +531,58 @@ class ModelsParsingTest {
         assertEquals(0, rewards.rewards[1].sortOrder)
         assertTrue(rewards.rewards[1].isRedeemedOrFulfilled)
     }
+
+    @Test
+    fun parsePlanTaskTimerModeAndLegacyFreeFallback() {
+        val plans = PlansResponse.fromJson(
+            JSONObject(
+                """
+                {
+                  "date": "2026-12-31",
+                  "my_tasks": [
+                    {
+                      "id": "p_free", "couple_id": null, "creator_id": "u_1", "scope": "personal",
+                      "title": "自由阅读", "category": "阅读", "target_minutes": 0, "timer_mode": "free",
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": false, "created_at": 100.0
+                    },
+                    {
+                      "id": "p_pomo", "couple_id": null, "creator_id": "u_1", "scope": "personal",
+                      "title": "高数真题", "category": "专业课", "target_minutes": 45, "timer_mode": "pomodoro",
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": false, "created_at": 101.0
+                    },
+                    {
+                      "id": "p_legacy_free", "couple_id": null, "creator_id": "u_1", "scope": "personal",
+                      "title": "旧版自由任务", "category": "英语", "target_minutes": 25,
+                      "due_date": "2026-12-31", "note": "[free]", "my_completed": false,
+                      "partner_completed": false, "created_at": 102.0
+                    },
+                    {
+                      "id": "p_legacy_pomo", "couple_id": null, "creator_id": "u_1", "scope": "personal",
+                      "title": "旧版番茄", "category": "刷题", "target_minutes": 30,
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": false, "created_at": 103.0
+                    }
+                  ],
+                  "partner_tasks": [],
+                  "shared_tasks": []
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("free", plans.myTasks[0].timerMode)
+        assertTrue(plans.myTasks[0].isFreeTimer)
+        assertEquals(0, plans.myTasks[0].targetMinutes)
+
+        assertEquals("pomodoro", plans.myTasks[1].timerMode)
+        assertFalse(plans.myTasks[1].isFreeTimer)
+        assertEquals(45, plans.myTasks[1].targetMinutes)
+
+        assertEquals("free", plans.myTasks[2].timerMode)
+        assertTrue(plans.myTasks[2].isFreeTimer)
+
+        assertEquals("pomodoro", plans.myTasks[3].timerMode)
+        assertFalse(plans.myTasks[3].isFreeTimer)
+    }
 }

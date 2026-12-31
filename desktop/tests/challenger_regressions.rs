@@ -348,6 +348,7 @@ fn probe_todo_row_controls_are_clickable_despite_context_menu() {
         created_at: 1.0,
         is_local_only: true,
         prefer_free_mode: false,
+        timer_mode: "pomodoro".to_string(),
     }];
     let screen_size = Vec2::new(332.0, 412.0);
     for _ in 0..2 {
@@ -507,6 +508,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "其他".to_string(),
                 scope: "shared".to_string(),
                 target_minutes: 25,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -525,6 +527,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "其他".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 4,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -541,6 +544,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "其他".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 5,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -557,6 +561,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "其他".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 480,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -576,6 +581,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "刷题".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 25,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -590,6 +596,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "刷题".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 25,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -608,6 +615,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "其他".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 25,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -622,6 +630,7 @@ fn probe_server_differential_boundaries_and_rate_limits() {
                 category: "其他".to_string(),
                 scope: "personal".to_string(),
                 target_minutes: 25,
+                timer_mode: None,
                 due_date: today.clone(),
                 note: String::new(),
             },
@@ -691,6 +700,7 @@ fn probe_labels_are_non_selectable_and_add_todo_save_button_is_inside_window() {
         created_at: 1.0,
         is_local_only: true,
         prefer_free_mode: false,
+        timer_mode: "pomodoro".to_string(),
     }];
     let screen_size = Vec2::new(332.0, 412.0);
     let mut dummy = Vec::new();

@@ -201,6 +201,34 @@ class StudyStateTest {
     }
 
     @Test
+    fun rewardCatalogMoveAndLocalShelfOrderPreserveFilteredSlots() {
+        val p1 = RewardCoupon("p1", "c", "u1", "A", "P1", "", 10, "available", null, null, null, null, 10.0, "personal", sortOrder = 4)
+        val s1 = RewardCoupon("s1", "c", "u1", "A", "S1", "", 10, "available", null, null, null, null, 20.0, "shared", sortOrder = 3)
+        val p2 = RewardCoupon("p2", "c", "u2", "B", "P2", "", 10, "available", null, null, null, null, 30.0, "personal", sortOrder = 2)
+        val s2 = RewardCoupon("s2", "c", "u2", "B", "S2", "", 10, "available", null, null, null, null, 40.0, "shared", sortOrder = 1)
+        val vault = RewardCoupon("v1", "c", "u1", "A", "V1", "", 10, "redeemed", "u1", "A", 50.0, null, 5.0, "personal", sortOrder = 99)
+
+        val shelf = listOf(p1, s1, p2, s2)
+        assertEquals(listOf("s1", "p1", "p2", "s2"), RewardCatalog.moveItem(shelf, 0, 1).map { it.id })
+        assertEquals(listOf("p1", "s1", "p2", "s2"), RewardCatalog.moveItem(shelf, 0, 9).map { it.id })
+
+        val mixed = listOf(vault, s2, p2, s1, p1)
+        // Reorder full shelf -> [s2, p1, s1, p2]
+        val fullReordered = RewardCatalog.applyLocalShelfOrder(mixed, listOf("s2", "p1", "s1", "p2"))
+        assertEquals(listOf("s2", "p1", "s1", "p2"), RewardCatalog.availableShelf(fullReordered).map { it.id })
+        assertEquals(99, fullReordered.first { it.id == "v1" }.sortOrder)
+
+        // Filtered subset reorder: swap only personal [p1, p2] -> [p2, p1] while preserving shared slots s2 (0) and s1 (2)
+        val subsetReordered = RewardCatalog.applyLocalShelfOrder(fullReordered, listOf("p2", "p1"))
+        assertEquals(listOf("s2", "p2", "s1", "p1"), RewardCatalog.availableShelf(subsetReordered).map { it.id })
+
+        // No-op on single element, duplicates, or unknown IDs
+        assertEquals(subsetReordered, RewardCatalog.applyLocalShelfOrder(subsetReordered, listOf("p1")))
+        assertEquals(subsetReordered, RewardCatalog.applyLocalShelfOrder(subsetReordered, listOf("p1", "p1")))
+        assertEquals(subsetReordered, RewardCatalog.applyLocalShelfOrder(subsetReordered, listOf("p1", "unknown")))
+    }
+
+    @Test
     fun friendlyEpochFormatsTodayYesterdayAndOlderDates() {
         val zone = ZoneId.of("Asia/Shanghai")
         val today = LocalDate.of(2026, 12, 5)

@@ -614,6 +614,7 @@ fn acceptance_storage_isolation_env_override_and_all_six_files_atomic() {
         created_at: 100.0,
         is_local_only: true,
         prefer_free_mode: false,
+        timer_mode: "pomodoro".to_string(),
     };
     let local_free = TodoItem {
         id: format!("local-{}", Uuid::new_v4()),
@@ -630,6 +631,7 @@ fn acceptance_storage_isolation_env_override_and_all_six_files_atomic() {
         created_at: 200.0,
         is_local_only: true,
         prefer_free_mode: false,
+        timer_mode: "pomodoro".to_string(),
     };
     store
         .save_local_todos(&[local_pomo.clone(), local_free.clone()])
@@ -802,6 +804,7 @@ fn acceptance_live_server_offline_upload_idempotency_free_todo_409_recovery_and_
             created_at: 1.0,
             is_local_only: true,
             prefer_free_mode: false,
+            timer_mode: "pomodoro".to_string(),
         },
         TodoItem {
             id: format!("local-{}", Uuid::new_v4()),
@@ -818,6 +821,7 @@ fn acceptance_live_server_offline_upload_idempotency_free_todo_409_recovery_and_
             created_at: 2.0,
             is_local_only: true,
             prefer_free_mode: true,
+            timer_mode: "free".to_string(),
         },
     ];
     store.save_local_todos(&offline_todos).unwrap();
@@ -838,7 +842,16 @@ fn acceptance_live_server_offline_upload_idempotency_free_todo_409_recovery_and_
             title: local_todo.title.clone(),
             category: local_todo.category.clone(),
             scope: "personal".to_string(),
-            target_minutes: local_todo.target_minutes.clamp(5, 480),
+            target_minutes: if local_todo.prefer_free_mode {
+                0
+            } else {
+                local_todo.target_minutes.clamp(5, 480)
+            },
+            timer_mode: if local_todo.prefer_free_mode {
+                Some("free".to_string())
+            } else {
+                None
+            },
             due_date: local_todo.due_date.clone(),
             note: local_todo.note.clone(),
         };
@@ -866,8 +879,8 @@ fn acceptance_live_server_offline_upload_idempotency_free_todo_409_recovery_and_
         .iter()
         .find(|t| t.title == "自由正计时阅读")
         .expect("free-mode todo should round-trip");
-    assert_eq!(free_todo.target_minutes, 25);
-    assert_eq!(free_todo.note, "[free]");
+    assert_eq!(free_todo.target_minutes, 0);
+    assert_eq!(free_todo.timer_mode, "free");
     assert!(free_todo.prefer_free_mode);
     assert_eq!(free_todo.focus_mode(), FocusMode::Free);
     assert_eq!(free_todo.focus_planned_minutes(), 0);

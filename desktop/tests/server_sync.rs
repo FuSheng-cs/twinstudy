@@ -155,6 +155,7 @@ fn end_to_end_server_sync_lifecycle() {
         category: "专业课".to_string(),
         scope: "personal".to_string(),
         target_minutes: 25,
+        timer_mode: None,
         due_date: today.clone(),
         note: String::new(),
     };

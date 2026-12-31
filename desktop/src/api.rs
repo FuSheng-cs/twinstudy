@@ -418,6 +418,7 @@ mod tests {
             created_at,
             is_local_only: false,
             prefer_free_mode: false,
+            timer_mode: "pomodoro".to_string(),
         };
         let resp = PlansResponseDto {
             date: "2026-12-06".to_string(),

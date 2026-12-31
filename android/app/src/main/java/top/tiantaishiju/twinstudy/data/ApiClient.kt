@@ -6,6 +6,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
@@ -138,15 +139,20 @@ class ApiClient(
         targetMinutes: Int,
         dueDate: String,
         requestKey: String,
-        note: String
+        note: String,
+        timerMode: String = "pomodoro"
     ): PlanTask {
+        val isFree = timerMode == "free"
         val payload = JSONObject()
             .put("title", title.trim())
             .put("category", category)
             .put("scope", scope)
-            .put("target_minutes", targetMinutes)
+            .put("target_minutes", if (isFree) 0 else targetMinutes)
             .put("due_date", dueDate)
             .put("note", note.trim())
+        if (isFree) {
+            payload.put("timer_mode", "free")
+        }
         val res = execute("POST", "${baseUrl()}/api/v1/plans", payload, requiresAuth = true, requestKey = requestKey)
         return PlanTask.fromJson(res.optJSONObject("task") ?: res)
     }
@@ -156,13 +162,18 @@ class ApiClient(
         title: String,
         category: String,
         targetMinutes: Int,
-        note: String
+        note: String,
+        timerMode: String? = null
     ): PlanTask {
+        val isFree = timerMode == "free"
         val payload = JSONObject()
             .put("title", title.trim())
             .put("category", category)
-            .put("target_minutes", targetMinutes)
+            .put("target_minutes", if (isFree) 0 else targetMinutes)
             .put("note", note.trim())
+        if (timerMode != null) {
+            payload.put("timer_mode", timerMode)
+        }
         val res = execute("PATCH", "${baseUrl()}/api/v1/plans/${encode(planId)}", payload, requiresAuth = true)
         return PlanTask.fromJson(res.optJSONObject("task") ?: res)
     }
@@ -349,6 +360,27 @@ class ApiClient(
             requiresAuth = true
         )
         return RewardCoupon.fromJson(res.optJSONObject("reward") ?: res)
+    }
+
+    suspend fun withdrawReward(rewardId: String): WithdrawRewardResult {
+        val res = execute(
+            "POST",
+            "${baseUrl()}/api/v1/rewards/${encode(rewardId)}/withdraw",
+            JSONObject(),
+            requiresAuth = true
+        )
+        return WithdrawRewardResult.fromJson(res)
+    }
+
+    suspend fun reorderRewards(rewardIds: List<String>): RewardsResponse {
+        val payload = JSONObject().put("reward_ids", JSONArray(rewardIds))
+        val res = execute(
+            "POST",
+            "${baseUrl()}/api/v1/rewards/reorder",
+            payload,
+            requiresAuth = true
+        )
+        return RewardsResponse.fromJson(res)
     }
 
     private suspend fun execute(

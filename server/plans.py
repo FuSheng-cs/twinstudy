@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from . import db
 from .auth import Conn, Me, Model, Patch
@@ -10,8 +10,9 @@ from .auth import Conn, Me, Model, Patch
 router = APIRouter(prefix="/api/v1/plans")
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Category = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
-Minutes = Annotated[int, Field(ge=5, le=480)]
+Minutes = Annotated[int, Field(ge=0, le=480)]
 Note = Annotated[str, Field(max_length=200)]
+PlanTimerMode = Literal["pomodoro", "free"]
 
 
 class NewPlan(Model):
@@ -19,14 +20,24 @@ class NewPlan(Model):
     category: Category
     scope: Literal["personal", "shared"]
     target_minutes: Minutes = 45
+    timer_mode: PlanTimerMode = "pomodoro"
     due_date: str = Field(default_factory=lambda: db.local_date(db.now()).isoformat())
     note: Note = ""
+
+    @model_validator(mode="after")
+    def validate_timer_mode(self):
+        if self.timer_mode == "free":
+            self.target_minutes = 0
+        elif self.target_minutes < 5 or self.target_minutes > 480:
+            raise ValueError("番茄任务的目标时长需在 5 到 480 分钟之间")
+        return self
 
 
 class PlanPatch(Patch):
     title: Title | None = None
     category: Category | None = None
     target_minutes: Minutes | None = None
+    timer_mode: PlanTimerMode | None = None
     note: Note | None = None
 
 
@@ -101,23 +112,33 @@ def create(data: NewPlan, conn: Conn, me: Me,
         previous = conn.execute("SELECT * FROM plans WHERE id=?", (pid,)).fetchone()
         if previous:
             writable(conn, me, pid)
-            fields = ("title", "category", "scope", "note", "target_minutes", "due_date")
+            fields = ("title", "category", "scope", "note", "target_minutes", "due_date", "timer_mode")
             if any(previous[key] != getattr(data, key) for key in fields):
                 raise HTTPException(409, "本次提交已保存，请重新创建修改后的计划")
             return {"task": for_caller(conn, me, previous)}
     conn.execute(
-        "INSERT INTO plans VALUES (?,?,?,?,?,?,?,?,?,?)",
+        """INSERT INTO plans(
+               id, couple_id, creator_id, scope, title, category,
+               target_minutes, due_date, note, created_at, timer_mode
+           ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
         (pid, me["couple_id"], me["id"], data.scope, data.title, data.category,
-         data.target_minutes, day.isoformat(), data.note, db.now()),
+         data.target_minutes, day.isoformat(), data.note, db.now(), data.timer_mode),
     )
     return {"task": for_caller(conn, me, lookup(conn, pid))}
 
 
 @router.patch("/{plan_id}")
 def edit(plan_id: str, data: PlanPatch, conn: Conn, me: Me):
-    writable(conn, me, plan_id)
+    plan = writable(conn, me, plan_id)
     changes = data.model_dump(exclude_unset=True)
     if changes:
+        next_mode = changes.get("timer_mode", plan["timer_mode"])
+        if next_mode == "free":
+            changes["target_minutes"] = 0
+        else:
+            next_minutes = changes.get("target_minutes", plan["target_minutes"])
+            if next_minutes < 5 or next_minutes > 480:
+                raise HTTPException(422, "番茄任务的目标时长需在 5 到 480 分钟之间")
         columns = ", ".join(f"{key}=?" for key in changes)
         conn.execute(f"UPDATE plans SET {columns} WHERE id=?", (*changes.values(), plan_id))
     return {"task": for_caller(conn, me, lookup(conn, plan_id))}

@@ -269,6 +269,8 @@ pub struct TodoItem {
     pub is_local_only: bool,
     #[serde(default)]
     pub prefer_free_mode: bool,
+    #[serde(default = "default_timer_mode")]
+    pub timer_mode: String,
 }
 
 fn default_scope() -> String {
@@ -283,10 +285,17 @@ fn default_target_minutes() -> i32 {
     25
 }
 
+fn default_timer_mode() -> String {
+    "pomodoro".to_string()
+}
+
 impl TodoItem {
     pub fn normalize_flags(mut self) -> Self {
-        if self.note.contains("[free]") {
+        if self.timer_mode.eq_ignore_ascii_case("free") || self.note.contains("[free]") {
             self.prefer_free_mode = true;
+            self.timer_mode = "free".to_string();
+        } else {
+            self.timer_mode = "pomodoro".to_string();
         }
         self
     }
@@ -353,6 +362,8 @@ pub struct CreatePlanRequest {
     pub category: String,
     pub scope: String,
     pub target_minutes: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timer_mode: Option<String>,
     pub due_date: String,
     pub note: String,
 }
@@ -365,6 +376,8 @@ pub struct UpdatePlanRequest {
     pub category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_minutes: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timer_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -597,6 +610,7 @@ pub struct TodoEditorState {
     pub category: String,
     pub target_minutes: i32,
     pub is_free_mode: bool,
+    pub was_free_mode: bool,
     pub note: String,
 }
 
@@ -608,6 +622,7 @@ impl Default for TodoEditorState {
             category: "其他".to_string(),
             target_minutes: 25,
             is_free_mode: false,
+            was_free_mode: false,
             note: String::new(),
         }
     }

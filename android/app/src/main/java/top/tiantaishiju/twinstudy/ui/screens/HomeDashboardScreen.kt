@@ -180,9 +180,9 @@ fun HomeDashboardScreen(
         onSelectPlanFilter = { filter -> repository.setPlanFilter(filter) },
         onTogglePlan = { task -> scope.launch { repository.togglePlan(task) } },
         onDeletePlan = { task -> scope.launch { repository.deletePlan(task) } },
-        onSubmitCreatePlan = { title, category, planScope, targetMinutes, requestKey, note, onSuccess ->
+        onSubmitCreatePlan = { title, category, planScope, targetMinutes, requestKey, note, timerMode, onSuccess ->
             scope.launch {
-                val res = repository.createPlan(title, category, planScope, targetMinutes, requestKey, note)
+                val res = repository.createPlan(title, category, planScope, targetMinutes, requestKey, note, timerMode)
                 if (res.isSuccess) {
                     if (uiState.selectedPlanFilter != PlanFilter.ALL) {
                         repository.setPlanFilter(if (planScope == "shared") PlanFilter.SHARED else PlanFilter.MINE)
@@ -191,9 +191,9 @@ fun HomeDashboardScreen(
                 }
             }
         },
-        onSubmitEditPlan = { planId, title, category, targetMinutes, note, onSuccess ->
+        onSubmitEditPlan = { planId, title, category, targetMinutes, note, timerMode, previousTimerMode, onSuccess ->
             scope.launch {
-                val res = repository.updatePlan(planId, title, category, targetMinutes, note)
+                val res = repository.updatePlan(planId, title, category, targetMinutes, note, timerMode, previousTimerMode)
                 if (res.isSuccess) {
                     onSuccess()
                 }
@@ -225,16 +225,19 @@ fun HomeDashboardContent(
         targetMinutes: Int,
         requestKey: String,
         note: String,
+        timerMode: String,
         onSuccess: () -> Unit
-    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSubmitEditPlan: (
         planId: String,
         title: String,
         category: String,
         targetMinutes: Int,
         note: String,
+        timerMode: String,
+        previousTimerMode: String,
         onSuccess: () -> Unit
-    ) -> Unit = { _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onJumpToFocus: (String) -> Unit = {}
 ) {
     var showCreatePlanSheet by rememberSaveable { mutableStateOf(false) }
@@ -519,13 +522,13 @@ fun HomeDashboardContent(
                     showCreatePlanSheet = false
                     editingPlan = null
                 },
-                onSubmitCreate = { title, category, planScope, targetMinutes, requestKey, note ->
-                    onSubmitCreatePlan(title, category, planScope, targetMinutes, requestKey, note) {
+                onSubmitCreate = { title, category, planScope, targetMinutes, requestKey, note, timerMode ->
+                    onSubmitCreatePlan(title, category, planScope, targetMinutes, requestKey, note, timerMode) {
                         showCreatePlanSheet = false
                     }
                 },
-                onSubmitEdit = { planId, title, category, targetMinutes, note ->
-                    onSubmitEditPlan(planId, title, category, targetMinutes, note) {
+                onSubmitEdit = { planId, title, category, targetMinutes, note, timerMode, previousTimerMode ->
+                    onSubmitEditPlan(planId, title, category, targetMinutes, note, timerMode, previousTimerMode) {
                         editingPlan = null
                     }
                 }
@@ -1283,7 +1286,11 @@ private fun PlanTaskCard(
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${task.category} · 目标 ${task.targetMinutes} 分钟",
+                        text = if (task.isFreeTimer) {
+                            "${task.category} · 自由计时"
+                        } else {
+                            "${task.category} · 目标 ${task.targetMinutes} 分钟"
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = TwinColors.InkSecondary,
                         maxLines = 1,
@@ -1415,18 +1422,22 @@ private fun PlanEditorSheetContent(
     saving: Boolean,
     haptics: TwinHapticPerformer,
     onDismiss: () -> Unit,
-    onSubmitCreate: (title: String, category: String, scope: String, targetMinutes: Int, requestKey: String, note: String) -> Unit,
-    onSubmitEdit: (planId: String, title: String, category: String, targetMinutes: Int, note: String) -> Unit
+    onSubmitCreate: (title: String, category: String, scope: String, targetMinutes: Int, requestKey: String, note: String, timerMode: String) -> Unit,
+    onSubmitEdit: (planId: String, title: String, category: String, targetMinutes: Int, note: String, timerMode: String, previousTimerMode: String) -> Unit
 ) {
     val isEditing = editingTask != null
+    val initialTimerMode = editingTask?.timerMode ?: "pomodoro"
     var title by rememberSaveable(editingTask?.id) { mutableStateOf(editingTask?.title ?: "") }
     var category by rememberSaveable(editingTask?.id) { mutableStateOf(editingTask?.category ?: "专业课") }
     var planScope by rememberSaveable(editingTask?.id) {
         mutableStateOf(editingTask?.scope ?: if (isPaired && defaultShared) "shared" else "personal")
     }
-    var targetMinutes by rememberSaveable(editingTask?.id) { mutableIntStateOf(editingTask?.targetMinutes ?: 45) }
+    var timerMode by rememberSaveable(editingTask?.id) { mutableStateOf(initialTimerMode) }
+    var targetMinutes by rememberSaveable(editingTask?.id) {
+        mutableIntStateOf(editingTask?.targetMinutes?.takeIf { it >= 5 } ?: 45)
+    }
     var note by rememberSaveable(editingTask?.id) { mutableStateOf(editingTask?.note ?: "") }
-    val requestKey = rememberSaveable(title, category, planScope, targetMinutes, note) {
+    val requestKey = rememberSaveable(title, category, planScope, timerMode, targetMinutes, note) {
         java.util.UUID.randomUUID().toString()
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -1520,29 +1531,78 @@ private fun PlanEditorSheetContent(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = "目标专注时长：$targetMinutes 分钟",
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
-        )
+        Text(text = "计时方式", style = MaterialTheme.typography.labelMedium)
         Spacer(modifier = Modifier.height(6.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            (TwinConstants.PLAN_TARGET_PRESETS + targetMinutes).distinct().sorted().forEach { mins ->
-                val selected = targetMinutes == mins
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
-                        targetMinutes = mins
-                    },
-                    label = { Text("${mins}m") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = TwinColors.AmberContainer,
-                        selectedLabelColor = TwinColors.AmberStarlight
-                    )
+            FilterChip(
+                selected = timerMode == "pomodoro",
+                onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    timerMode = "pomodoro"
+                },
+                label = { Text("番茄倒计时") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = TwinColors.SageContainer,
+                    selectedLabelColor = TwinColors.SagePrimary
                 )
+            )
+            FilterChip(
+                selected = timerMode == "free",
+                onClick = {
+                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                    timerMode = "free"
+                },
+                label = { Text("自由计时") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = TwinColors.AmberContainer,
+                    selectedLabelColor = TwinColors.AmberStarlight
+                )
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        if (timerMode == "free") {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = TwinColors.AmberContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, TwinColors.AmberStarlight.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "自由正计时 · 不设固定时长，带入自习室自动进入自由计时",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TwinColors.AmberStarlight,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
+        } else {
+            Text(
+                text = "目标专注时长：$targetMinutes 分钟",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                (TwinConstants.PLAN_TARGET_PRESETS + targetMinutes).distinct().sorted().forEach { mins ->
+                    val selected = targetMinutes == mins
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                            targetMinutes = mins
+                        },
+                        label = { Text("${mins}m") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = TwinColors.AmberContainer,
+                            selectedLabelColor = TwinColors.AmberStarlight
+                        )
+                    )
+                }
             }
         }
 
@@ -1583,10 +1643,12 @@ private fun PlanEditorSheetContent(
                         errorMsg = "请先输入计划标题"
                     } else if (editingTask != null) {
                         haptics.perform(TwinHapticEvent.TASK_CHECK)
-                        onSubmitEdit(editingTask.id, trimmed, category, targetMinutes, note.trim())
+                        val resolvedMinutes = if (timerMode == "free") 0 else targetMinutes
+                        onSubmitEdit(editingTask.id, trimmed, category, resolvedMinutes, note.trim(), timerMode, initialTimerMode)
                     } else {
                         haptics.perform(TwinHapticEvent.TASK_CHECK)
-                        onSubmitCreate(trimmed, category, planScope, targetMinutes, requestKey, note.trim())
+                        val resolvedMinutes = if (timerMode == "free") 0 else targetMinutes
+                        onSubmitCreate(trimmed, category, planScope, resolvedMinutes, requestKey, note.trim(), timerMode)
                     }
                 },
                 modifier = Modifier.weight(1f)
