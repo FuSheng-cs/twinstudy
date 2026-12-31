@@ -278,4 +278,140 @@ def test_initialize_migrates_legacy_plans_timer_mode(tmp_path, monkeypatch):
             r["id"]: (r["timer_mode"], r["target_minutes"], r["note"])
             for r in conn.execute("SELECT id, timer_mode, target_minutes, note FROM plans").fetchall()
         }
+        idx_cols = [r["name"] for r in conn.execute("PRAGMA index_info(ix_focus_plan_user)").fetchall()]
     assert rows2 == rows
+    assert idx_cols == ["plan_id", "user_id", "status"]
+
+
+def test_plan_focused_minutes_across_endpoints_and_perspectives(api, register, pair, plan, start, clock):
+    # 1. Unpaired perspective: cumulative minutes across completed sessions, ignoring running/paused/abandoned.
+    a = register()
+    solo_plan = plan(a, title="独学高数", target_minutes=45)
+    assert solo_plan["my_focused_minutes"] == 0
+    assert solo_plan["partner_focused_minutes"] == 0
+
+    # Completed 12m session
+    s1 = start(a, mode="pomodoro", minutes=25, plan_id=solo_plan["id"])
+    clock.advance(12 * 60)
+    api("POST", f"/focus/{s1['id']}/finish", a)
+
+    # Abandoned 10m session must be ignored
+    s_abandoned = start(a, mode="free", plan_id=solo_plan["id"])
+    clock.advance(10 * 60)
+    api("POST", f"/focus/{s_abandoned['id']}/abandon", a)
+
+    # Running and paused sessions must be ignored until completed
+    s2 = start(a, mode="free", plan_id=solo_plan["id"])
+    clock.advance(8 * 60)
+    assert api("GET", "/plans", a)["my_tasks"][0]["my_focused_minutes"] == 12
+    assert api("GET", "/plans", a)["my_tasks"][0]["partner_focused_minutes"] == 0
+    api("POST", f"/focus/{s2['id']}/heartbeat", a, {"action": "pause"})
+    assert api("PATCH", f"/plans/{solo_plan['id']}", a, {"note": "进行中"})["task"]["my_focused_minutes"] == 12
+    toggle_on = api("POST", f"/plans/{solo_plan['id']}/toggle", a, {"completed": True})["task"]
+    assert (toggle_on["my_focused_minutes"], toggle_on["partner_focused_minutes"]) == (12, 0)
+    toggle_off = api("POST", f"/plans/{solo_plan['id']}/toggle", a, {"completed": False})["task"]
+    assert (toggle_off["my_focused_minutes"], toggle_off["partner_focused_minutes"]) == (12, 0)
+
+    # Finish s2 (8m accumulated) -> total 20m
+    api("POST", f"/focus/{s2['id']}/finish", a)
+    assert api("GET", "/plans", a)["my_tasks"][0]["my_focused_minutes"] == 20
+
+    # Idempotent POST /plans replay also includes focused-minutes fields
+    idem = {"Idempotency-Key": "7f3f9f60-6a96-4f6a-99cc-6b1ef6d776a1"}
+    idem_body = {"title": "幂等计划", "category": "英语", "scope": "personal", "target_minutes": 30, "due_date": clock.day}
+    created_idem = api("POST", "/plans", a, idem_body, status=201, headers=idem)["task"]
+    replayed_idem = api("POST", "/plans", a, idem_body, status=201, headers=idem)["task"]
+    assert (created_idem["my_focused_minutes"], created_idem["partner_focused_minutes"]) == (0, 0)
+    assert (replayed_idem["my_focused_minutes"], replayed_idem["partner_focused_minutes"]) == (0, 0)
+
+    # 2. Paired perspectives (self A & partner B)
+    a, b = pair(a)
+    a_personal = plan(a, title="A个人计划", target_minutes=30)
+    b_personal = plan(b, title="B个人计划", target_minutes=25)
+    shared = plan(a, scope="shared", title="共同刷题", timer_mode="free", target_minutes=0)
+    assert (shared["my_focused_minutes"], shared["partner_focused_minutes"]) == (0, 0)
+
+    # A: 15m + 10m completed + 20m abandoned + 30s (<1m) completed on shared = 25m
+    sa1 = start(a, mode="free", plan_id=shared["id"])
+    clock.advance(15 * 60)
+    api("POST", f"/focus/{sa1['id']}/finish", a)
+    sa2 = start(a, mode="free", plan_id=shared["id"])
+    clock.advance(10 * 60)
+    api("POST", f"/focus/{sa2['id']}/finish", a)
+    sa_ab = start(a, mode="free", plan_id=shared["id"])
+    clock.advance(20 * 60)
+    api("POST", f"/focus/{sa_ab['id']}/abandon", a)
+    sa_short = start(a, mode="free", plan_id=shared["id"])
+    clock.advance(30)
+    api("POST", f"/focus/{sa_short['id']}/finish", a)
+
+    # B: 7m + 13m completed + 5m still running on shared = 20m (running 5m excluded)
+    sb1 = start(b, mode="free", plan_id=shared["id"])
+    clock.advance(7 * 60)
+    api("POST", f"/focus/{sb1['id']}/finish", b)
+    sb2 = start(b, mode="free", plan_id=shared["id"])
+    clock.advance(13 * 60)
+    api("POST", f"/focus/{sb2['id']}/finish", b)
+    sb_run = start(b, mode="free", plan_id=shared["id"])
+    clock.advance(5 * 60)
+
+    # Personal plans while paired
+    sa_p = start(a, mode="pomodoro", minutes=30, plan_id=a_personal["id"])
+    clock.advance(18 * 60)
+    api("POST", f"/focus/{sa_p['id']}/finish", a)
+    # Wait: B already has sb_run active, finish sb_run AFTER checking running exclusion!
+
+    plans_a = api("GET", "/plans", a)
+    by_id_a = {t["id"]: t for group in ("my_tasks", "partner_tasks", "shared_tasks") for t in plans_a[group]}
+    assert (by_id_a[solo_plan["id"]]["my_focused_minutes"], by_id_a[solo_plan["id"]]["partner_focused_minutes"]) == (20, 0)
+    assert (by_id_a[a_personal["id"]]["my_focused_minutes"], by_id_a[a_personal["id"]]["partner_focused_minutes"]) == (18, 0)
+    assert (by_id_a[b_personal["id"]]["my_focused_minutes"], by_id_a[b_personal["id"]]["partner_focused_minutes"]) == (0, 0)
+    assert (by_id_a[shared["id"]]["my_focused_minutes"], by_id_a[shared["id"]]["partner_focused_minutes"]) == (25, 20)
+
+    plans_b = api("GET", "/plans", b)
+    by_id_b = {t["id"]: t for group in ("my_tasks", "partner_tasks", "shared_tasks") for t in plans_b[group]}
+    assert solo_plan["id"] not in by_id_b
+    assert (by_id_b[a_personal["id"]]["my_focused_minutes"], by_id_b[a_personal["id"]]["partner_focused_minutes"]) == (0, 18)
+    assert (by_id_b[shared["id"]]["my_focused_minutes"], by_id_b[shared["id"]]["partner_focused_minutes"]) == (20, 25)
+
+    # PATCH and toggle return consistent focused minutes from both self and partner views
+    patched_a = api("PATCH", f"/plans/{shared['id']}", a, {"note": "冲刺"})["task"]
+    assert (patched_a["my_focused_minutes"], patched_a["partner_focused_minutes"]) == (25, 20)
+    toggled_b = api("POST", f"/plans/{shared['id']}/toggle", b, {"completed": True})["task"]
+    assert (toggled_b["my_focused_minutes"], toggled_b["partner_focused_minutes"]) == (20, 25)
+
+    # Finish B's running session (5m + 18m = 23m elapsed) and add 9m on B's personal plan
+    api("POST", f"/focus/{sb_run['id']}/finish", b)
+    sb_p = start(b, mode="pomodoro", minutes=25, plan_id=b_personal["id"])
+    clock.advance(9 * 60)
+    api("POST", f"/focus/{sb_p['id']}/finish", b)
+
+    plans_a2 = api("GET", "/plans", a)
+    by_id_a2 = {t["id"]: t for group in ("my_tasks", "partner_tasks", "shared_tasks") for t in plans_a2[group]}
+    assert (by_id_a2[shared["id"]]["my_focused_minutes"], by_id_a2[shared["id"]]["partner_focused_minutes"]) == (25, 43)
+    assert (by_id_a2[b_personal["id"]]["my_focused_minutes"], by_id_a2[b_personal["id"]]["partner_focused_minutes"]) == (0, 9)
+
+    # 3. Unbound perspective: shared & partner tasks hidden; personal focused minutes preserved with partner=0
+    api("POST", "/couple/unbind", a)
+    after_a = api("GET", "/plans", a)
+    assert after_a["partner_tasks"] == [] and after_a["shared_tasks"] == []
+    my_after_a = {t["id"]: t for t in after_a["my_tasks"]}
+    assert (my_after_a[solo_plan["id"]]["my_focused_minutes"], my_after_a[solo_plan["id"]]["partner_focused_minutes"]) == (20, 0)
+    assert (my_after_a[a_personal["id"]]["my_focused_minutes"], my_after_a[a_personal["id"]]["partner_focused_minutes"]) == (18, 0)
+    patched_unbound = api("PATCH", f"/plans/{a_personal['id']}", a, {"note": "解绑后继续"})["task"]
+    assert (patched_unbound["my_focused_minutes"], patched_unbound["partner_focused_minutes"]) == (18, 0)
+    toggled_unbound = api("POST", f"/plans/{a_personal['id']}/toggle", a, {"completed": True})["task"]
+    assert (toggled_unbound["my_focused_minutes"], toggled_unbound["partner_focused_minutes"]) == (18, 0)
+
+    after_b = api("GET", "/plans", b)
+    assert after_b["partner_tasks"] == [] and after_b["shared_tasks"] == []
+    assert [(t["id"], t["my_focused_minutes"], t["partner_focused_minutes"]) for t in after_b["my_tasks"]] == [
+        (b_personal["id"], 9, 0)
+    ]
+
+    # Re-pairing A with a new partner C keeps A's historical personal minutes private & partner_focused_minutes=0
+    a, c = pair(a)
+    c_plans = api("GET", "/plans", c)
+    assert c_plans["partner_tasks"] == [] and c_plans["shared_tasks"] == []
+    a_with_c = {t["id"]: t for t in api("GET", "/plans", a)["my_tasks"]}
+    assert (a_with_c[a_personal["id"]]["my_focused_minutes"], a_with_c[a_personal["id"]]["partner_focused_minutes"]) == (18, 0)

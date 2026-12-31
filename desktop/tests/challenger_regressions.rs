@@ -345,6 +345,8 @@ fn probe_todo_row_controls_are_clickable_despite_context_menu() {
         note: String::new(),
         my_completed: false,
         partner_completed: false,
+        my_focused_minutes: 0,
+        partner_focused_minutes: 0,
         created_at: 1.0,
         is_local_only: true,
         prefer_free_mode: false,
@@ -379,6 +381,98 @@ fn probe_todo_row_controls_are_clickable_despite_context_menu() {
             todo_id: "t_probe_1".to_string()
         }),
         "Todo hover-reveal Start button NOT clickable! row_frame.response.context_menu() steals clicks: {todo_actions:?}"
+    );
+}
+
+#[test]
+fn probe_active_plan_row_switches_to_focus_instead_of_restarting() {
+    let ctx = egui::Context::default();
+    let mut state = DesktopState::default();
+    state.view = AppView::TodoList;
+    state.todos = vec![TodoItem {
+        id: "t_active_1".to_string(),
+        couple_id: None,
+        creator_id: "u1".to_string(),
+        scope: "personal".to_string(),
+        title: "专注中待办".to_string(),
+        category: "专业课".to_string(),
+        target_minutes: 45,
+        due_date: "2026-12-06".to_string(),
+        note: String::new(),
+        my_completed: false,
+        partner_completed: false,
+        my_focused_minutes: 25,
+        partner_focused_minutes: 0,
+        created_at: 1.0,
+        is_local_only: false,
+        prefer_free_mode: false,
+        timer_mode: "pomodoro".to_string(),
+    }];
+    state.active_focus = Some(PomodoroEngine::new_local_session(
+        "s_active".to_string(),
+        "专注中待办".to_string(),
+        FocusMode::Pomodoro,
+        45,
+        Some("t_active_1".to_string()),
+        1_765_000_000_000,
+    ));
+
+    let screen_size = Vec2::new(332.0, 412.0);
+    for _ in 0..2 {
+        let mut dummy = Vec::new();
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen_size)),
+                ..Default::default()
+            },
+            |ctx| ui::render_app_contents(ctx, &mut state, 1_765_000_000_000, &mut dummy),
+        );
+    }
+
+    let mut actions = Vec::new();
+    for y in (70..=220).step_by(8) {
+        for x in (235..=312).step_by(10) {
+            actions.extend(click_at(
+                &ctx,
+                &mut state,
+                screen_size,
+                Pos2::new(x as f32, y as f32),
+            ));
+        }
+    }
+    assert!(
+        actions.contains(&AppAction::SwitchView(AppView::FocusExpanded)),
+        "Clicking active running plan capsule must switch to FocusExpanded: {actions:?}"
+    );
+    assert!(
+        !actions.contains(&AppAction::StartFocusFromTodo {
+            todo_id: "t_active_1".to_string()
+        }),
+        "Clicking active running plan capsule must NOT restart focus: {actions:?}"
+    );
+
+    // Paused active session must also switch to FocusExpanded instead of restarting
+    state.active_focus.as_mut().unwrap().status = FocusStatus::Paused;
+    let mut paused_actions = Vec::new();
+    for y in (70..=220).step_by(8) {
+        for x in (235..=312).step_by(10) {
+            paused_actions.extend(click_at(
+                &ctx,
+                &mut state,
+                screen_size,
+                Pos2::new(x as f32, y as f32),
+            ));
+        }
+    }
+    assert!(
+        paused_actions.contains(&AppAction::SwitchView(AppView::FocusExpanded)),
+        "Clicking active paused plan capsule must switch to FocusExpanded: {paused_actions:?}"
+    );
+    assert!(
+        !paused_actions.contains(&AppAction::StartFocusFromTodo {
+            todo_id: "t_active_1".to_string()
+        }),
+        "Clicking active paused plan capsule must NOT restart focus: {paused_actions:?}"
     );
 }
 
@@ -697,6 +791,8 @@ fn probe_labels_are_non_selectable_and_add_todo_save_button_is_inside_window() {
         note: String::new(),
         my_completed: false,
         partner_completed: false,
+        my_focused_minutes: 0,
+        partner_focused_minutes: 0,
         created_at: 1.0,
         is_local_only: true,
         prefer_free_mode: false,

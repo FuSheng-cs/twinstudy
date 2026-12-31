@@ -51,6 +51,7 @@ data class AppUiState(
     val pomodoroCycleCount: Int = 0,
     val lastCompletedPomodoroSubject: String? = null,
     val lastCompletedPomodoroMinutes: Int? = null,
+    val pendingPomodoroPresetVersion: Int = 0,
     val pendingTimerReminderHaptic: TwinHapticEvent? = null,
 
     val nudges: NudgesResponse? = null,
@@ -234,7 +235,43 @@ object AppStateReducer {
             breakRemainingSeconds = breakState.remainingSeconds(nowEpochMs),
             pomodoroCycleCount = nextCycleCount,
             lastCompletedPomodoroSubject = breakState.lastSubject,
-            lastCompletedPomodoroMinutes = breakState.lastPlannedMinutes
+            lastCompletedPomodoroMinutes = breakState.lastPlannedMinutes,
+            pendingPomodoroPresetVersion = state.pendingPomodoroPresetVersion + 1
+        )
+    }
+
+    fun consumePendingPomodoroPreset(
+        state: AppUiState,
+        version: Int? = null
+    ): AppUiState {
+        if (state.pendingPomodoroPresetVersion == 0) return state
+        if (version != null && state.pendingPomodoroPresetVersion != version) return state
+        return state.copy(pendingPomodoroPresetVersion = 0)
+    }
+
+    fun withPlanMyCompleted(
+        state: AppUiState,
+        planId: String,
+        myCompleted: Boolean
+    ): AppUiState {
+        val updatedPlans = state.plans?.let { p ->
+            p.copy(
+                myTasks = p.myTasks.map { if (it.id == planId) it.copy(myCompleted = myCompleted) else it },
+                partnerTasks = p.partnerTasks.map { if (it.id == planId) it.copy(myCompleted = myCompleted) else it },
+                sharedTasks = p.sharedTasks.map { if (it.id == planId) it.copy(myCompleted = myCompleted) else it }
+            )
+        }
+        val updatedFinishResult = state.lastFinishResult?.let { finish ->
+            val lp = finish.linkedPlan
+            if (lp != null && lp.id == planId) {
+                finish.copy(linkedPlan = lp.copy(myCompleted = myCompleted))
+            } else {
+                finish
+            }
+        }
+        return state.copy(
+            plans = updatedPlans,
+            lastFinishResult = updatedFinishResult
         )
     }
 
@@ -293,7 +330,8 @@ class StudyRepository(context: Context) {
                 breakRemainingSeconds = restoredBreak?.remainingSeconds(nowEpochMs) ?: 0,
                 pomodoroCycleCount = if (loggedIn) sessionStore.getPomodoroCycleCount(today) else 0,
                 lastCompletedPomodoroSubject = restoredBreak?.lastSubject,
-                lastCompletedPomodoroMinutes = restoredBreak?.lastPlannedMinutes
+                lastCompletedPomodoroMinutes = restoredBreak?.lastPlannedMinutes,
+                pendingPomodoroPresetVersion = if (restoredBreak != null) 1 else 0
             )
         }
     )
@@ -312,6 +350,7 @@ class StudyRepository(context: Context) {
     private var lastSyncedServiceRealtimeMs: Long = 0L
     private var lastSyncedPartnerSignature: String? = null
     private var lastSyncedBreakId: String? = null
+    private val togglingPlanIds = mutableSetOf<String>()
 
     init {
         startLocalTickerLoop()
@@ -423,6 +462,10 @@ class StudyRepository(context: Context) {
 
     fun consumePendingTimerReminderHaptic() {
         _uiState.update { AppStateReducer.consumePendingTimerReminderHaptic(it) }
+    }
+
+    fun consumePendingPomodoroPreset(version: Int? = null) {
+        _uiState.update { AppStateReducer.consumePendingPomodoroPreset(it, version) }
     }
 
     fun setTimerVibrationEnabled(enabled: Boolean) {
@@ -635,7 +678,27 @@ class StudyRepository(context: Context) {
         }
         try {
             val overview = api.getOverview()
-            val plans = api.getPlans(overview.date.ifBlank { null })
+            val fetchedPlans = api.getPlans(overview.date.ifBlank { null })
+            val plans = if (togglingPlanIds.isEmpty()) {
+                fetchedPlans
+            } else {
+                val currentById = buildMap {
+                    _uiState.value.plans?.sharedTasks?.forEach { put(it.id, it.myCompleted) }
+                    _uiState.value.plans?.myTasks?.forEach { put(it.id, it.myCompleted) }
+                    _uiState.value.plans?.partnerTasks?.forEach { put(it.id, it.myCompleted) }
+                }
+                fetchedPlans.copy(
+                    myTasks = fetchedPlans.myTasks.map { t ->
+                        if (t.id in togglingPlanIds) t.copy(myCompleted = currentById[t.id] ?: t.myCompleted) else t
+                    },
+                    partnerTasks = fetchedPlans.partnerTasks.map { t ->
+                        if (t.id in togglingPlanIds) t.copy(myCompleted = currentById[t.id] ?: t.myCompleted) else t
+                    },
+                    sharedTasks = fetchedPlans.sharedTasks.map { t ->
+                        if (t.id in togglingPlanIds) t.copy(myCompleted = currentById[t.id] ?: t.myCompleted) else t
+                    }
+                )
+            }
             sessionStore.saveUserCache(overview.me.profile)
             // Mark unread nudges seen in background dedup store when user views them on overview
             if (overview.unreadNudges.isNotEmpty()) {
@@ -914,10 +977,17 @@ class StudyRepository(context: Context) {
         }
     }
 
-    suspend fun togglePlan(task: PlanTask) {
-        try {
-            val (_, _, pointsDelta) = api.togglePlan(task.id, !task.myCompleted)
-            val msg = if (!task.myCompleted) {
+    suspend fun togglePlan(task: PlanTask): Result<Unit> {
+        return togglePlanById(task.id, targetCompleted = !task.myCompleted)
+    }
+
+    suspend fun togglePlanById(planId: String, targetCompleted: Boolean): Result<Unit> {
+        if (!togglingPlanIds.add(planId)) return Result.success(Unit)
+        val previousCompleted = !targetCompleted
+        _uiState.update { AppStateReducer.withPlanMyCompleted(it, planId, targetCompleted) }
+        return try {
+            val (updatedTask, _, pointsDelta) = api.togglePlan(planId, targetCompleted)
+            val msg = if (targetCompleted) {
                 when {
                     pointsDelta > 0 -> "打卡完成！个人星光 +$pointsDelta ✨"
                     else -> "打卡完成！（今日计划星光已达上限）"
@@ -925,11 +995,21 @@ class StudyRepository(context: Context) {
             } else {
                 "已取消今日打卡"
             }
-            _uiState.update { it.copy(snackbarMessage = msg) }
+            _uiState.update { current ->
+                AppStateReducer.withPlanMyCompleted(current, planId, updatedTask.myCompleted)
+                    .copy(snackbarMessage = msg)
+            }
             refreshOverviewAndPlans(showSpinner = false)
             refreshNudgesAndRewards()
+            Result.success(Unit)
         } catch (e: Exception) {
-            _uiState.update { it.copy(snackbarMessage = e.message ?: "操作失败") }
+            _uiState.update { current ->
+                AppStateReducer.withPlanMyCompleted(current, planId, previousCompleted)
+                    .copy(snackbarMessage = e.message ?: "操作失败")
+            }
+            Result.failure(e)
+        } finally {
+            togglingPlanIds.remove(planId)
         }
     }
 
@@ -958,6 +1038,9 @@ class StudyRepository(context: Context) {
             lastSyncedBreakId = null
             _uiState.update { current ->
                 val existingState = current.focusState ?: FocusStateResponse(null, null, emptyList(), 0, 0)
+                val updatedOverview = current.overview?.let { ov ->
+                    ov.copy(me = ov.me.copy(activeFocus = session))
+                }
                 val updated = current.copy(
                     isFocusBusy = false,
                     focusError = null,
@@ -965,6 +1048,7 @@ class StudyRepository(context: Context) {
                     lastFinishResult = null,
                     activeBreak = null,
                     breakRemainingSeconds = 0,
+                    overview = updatedOverview,
                     focusState = existingState.copy(active = session)
                 )
                 AppStateReducer.withAnchoredSession(updated, session, nowMs)
@@ -993,9 +1077,13 @@ class StudyRepository(context: Context) {
             val nowMs = SystemClock.elapsedRealtime()
             _uiState.update { current ->
                 val curState = current.focusState ?: FocusStateResponse(null, null, emptyList(), 0, 0)
+                val updatedOverview = current.overview?.let { ov ->
+                    ov.copy(me = ov.me.copy(activeFocus = updatedSession))
+                }
                 val next = current.copy(
                     isFocusBusy = false,
                     focusError = null,
+                    overview = updatedOverview,
                     focusState = curState.copy(
                         active = updatedSession,
                         partnerActive = partnerActive
@@ -1079,7 +1167,11 @@ class StudyRepository(context: Context) {
                             focusError = null,
                             pendingOfflineFinishSessionId = null,
                             lastFinishResult = result,
-                            lastCelebratedTreeLevel = nextCelebrated
+                            lastCelebratedTreeLevel = nextCelebrated,
+                            overview = current.overview?.let { ov ->
+                                ov.copy(me = ov.me.copy(activeFocus = null))
+                            },
+                            focusState = current.focusState?.copy(active = null)
                         ),
                         breakState = breakState,
                         nextCycleCount = advance.nextStoredCount,
@@ -1089,12 +1181,16 @@ class StudyRepository(context: Context) {
                 syncServiceWithBreak(breakState)
             } else {
                 stopServiceSync()
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    current.copy(
                         isFocusBusy = false,
                         focusError = null,
                         pendingOfflineFinishSessionId = null,
-                        lastFinishResult = result
+                        lastFinishResult = result,
+                        overview = current.overview?.let { ov ->
+                            ov.copy(me = ov.me.copy(activeFocus = null))
+                        },
+                        focusState = current.focusState?.copy(active = null)
                     )
                 }
             }
@@ -1118,10 +1214,14 @@ class StudyRepository(context: Context) {
             api.abandonFocus(active.id)
             stopServiceSync()
             autoFinishingSessionId = null
-            _uiState.update {
-                it.copy(
+            _uiState.update { current ->
+                current.copy(
                     isFocusBusy = false,
                     pendingOfflineFinishSessionId = null,
+                    overview = current.overview?.let { ov ->
+                        ov.copy(me = ov.me.copy(activeFocus = null))
+                    },
+                    focusState = current.focusState?.copy(active = null),
                     snackbarMessage = "已结束本轮专注，休息一下再出发"
                 )
             }

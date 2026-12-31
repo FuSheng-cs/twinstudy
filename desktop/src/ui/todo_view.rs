@@ -23,15 +23,18 @@ pub fn clamp_todo_title(raw: &str) -> String {
 
 pub fn filter_todos<'a>(todos: &'a [TodoItem], query: &str) -> Vec<&'a TodoItem> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return todos.iter().collect();
-    }
-    todos
-        .iter()
-        .filter(|t| {
-            t.title.to_lowercase().contains(&q) || t.category.to_lowercase().contains(&q)
-        })
-        .collect()
+    let mut matched: Vec<&'a TodoItem> = if q.is_empty() {
+        todos.iter().collect()
+    } else {
+        todos
+            .iter()
+            .filter(|t| {
+                t.title.to_lowercase().contains(&q) || t.category.to_lowercase().contains(&q)
+            })
+            .collect()
+    };
+    matched.sort_by_key(|t| t.my_completed);
+    matched
 }
 
 pub fn format_duration_badge(todo: &TodoItem) -> String {
@@ -45,14 +48,20 @@ pub fn format_duration_badge(todo: &TodoItem) -> String {
     }
 }
 
-fn format_todo_subtitle(todo: &TodoItem) -> String {
+pub fn format_todo_subtitle(todo: &TodoItem) -> String {
     let dur = if todo.prefer_free_mode {
-        "自由正计时".to_string()
+        if todo.my_focused_minutes > 0 {
+            format!("自由正计时 · 已专注 {} 分钟", todo.my_focused_minutes)
+        } else {
+            "自由正计时".to_string()
+        }
     } else {
-        format!(
-            "{} 分钟",
-            todo.target_minutes.clamp(MIN_TODO_MINUTES, MAX_TODO_MINUTES)
-        )
+        let target = todo.target_minutes.clamp(MIN_TODO_MINUTES, MAX_TODO_MINUTES);
+        if todo.my_focused_minutes > 0 {
+            format!("已专注 {}/{target} 分钟", todo.my_focused_minutes)
+        } else {
+            format!("{target} 分钟")
+        }
     };
     let cat = todo.category.trim();
     if !cat.is_empty() && cat != "其他" {
@@ -264,6 +273,12 @@ fn render_todo_list_panel(
                 return;
             }
 
+            let active_plan_id: Option<String> = state
+                .active_focus
+                .as_ref()
+                .filter(|s| s.status.is_active())
+                .and_then(|s| s.plan_id.clone());
+
             egui::ScrollArea::vertical()
                 .id_salt("todo_list_scroll")
                 .auto_shrink([false, false])
@@ -276,6 +291,7 @@ fn render_todo_list_panel(
                             ui,
                             ctx,
                             todo,
+                            active_plan_id.as_deref(),
                             idx + 1 < total_rows,
                             state.settings.locked,
                             state.settings.animations_enabled,
@@ -351,12 +367,14 @@ fn render_todo_row(
     ui: &mut Ui,
     ctx: &egui::Context,
     todo: &TodoItem,
+    active_plan_id: Option<&str>,
     show_divider: bool,
     locked: bool,
     animations_enabled: bool,
     palette: &crate::models::ThemePalette,
     actions: &mut Vec<AppAction>,
 ) {
+    let is_active_plan = active_plan_id == Some(todo.id.as_str());
     let row_width = ui.available_width();
     let row_height = 50.0;
     let row_rect = ui
@@ -380,6 +398,12 @@ fn render_todo_row(
             alpha,
         );
         ui.painter().rect_filled(row_rect, CornerRadius::same(10), bg);
+    } else if is_active_plan {
+        let tint = palette
+            .accent_text()
+            .gamma_multiply(if palette.is_dark() { 0.09 } else { 0.055 });
+        ui.painter()
+            .rect_filled(row_rect, CornerRadius::same(10), tint);
     }
 
     // Subtle hairline divider between rows when not hovered
@@ -435,8 +459,8 @@ fn render_todo_row(
         });
     }
 
-    // 2. Right: Fixed-position soft "开始" capsule (zero layout jitter!) + subtle hover "⋯"
-    let start_w = 46.0;
+    // 2. Right: Fixed-position soft "开始" / "专注中" capsule (zero layout jitter!) + subtle hover "⋯"
+    let start_w = if is_active_plan { 52.0 } else { 46.0 };
     let start_h = 25.0;
     let start_rect = Rect::from_center_size(
         Pos2::new(inner.right() - start_w * 0.5, inner.center().y),
@@ -448,25 +472,39 @@ fn render_todo_row(
         Sense::click(),
     );
     let accent = palette.accent_text();
-    let start_fill = if start_resp.is_pointer_button_down_on() {
-        palette.button_pressed_bg
-    } else if start_resp.hovered() || hover_t > 0.5 {
-        palette.button_bg
+    let (start_fill, start_fg, start_label, start_tip) = if is_active_plan {
+        let fill = if start_resp.is_pointer_button_down_on() || start_resp.hovered() {
+            palette.button_pressed_bg
+        } else {
+            palette.button_bg
+        };
+        (fill, palette.button_text, "专注中", "返回当前专注")
     } else {
-        accent.gamma_multiply(if palette.is_dark() { 0.16 } else { 0.11 })
-    };
-    let start_fg = if start_resp.hovered() || hover_t > 0.5 {
-        palette.button_text
-    } else {
-        accent
+        let fill = if start_resp.is_pointer_button_down_on() {
+            palette.button_pressed_bg
+        } else if start_resp.hovered() || hover_t > 0.5 {
+            palette.button_bg
+        } else {
+            accent.gamma_multiply(if palette.is_dark() { 0.16 } else { 0.11 })
+        };
+        let fg = if start_resp.hovered() || hover_t > 0.5 {
+            palette.button_text
+        } else {
+            accent
+        };
+        (fill, fg, "开始", "开始该待办番茄钟")
     };
     ui.painter()
         .rect_filled(start_rect, CornerRadius::same(12), start_fill);
-    paint_semibold_centered(ui.painter(), start_rect.center(), "开始", 11.0, start_fg);
-    if start_resp.on_hover_text("开始该待办番茄钟").clicked() {
-        actions.push(AppAction::StartFocusFromTodo {
-            todo_id: todo.id.clone(),
-        });
+    paint_semibold_centered(ui.painter(), start_rect.center(), start_label, 11.0, start_fg);
+    if start_resp.on_hover_text(start_tip).clicked() {
+        if is_active_plan {
+            actions.push(AppAction::SwitchView(AppView::FocusExpanded));
+        } else {
+            actions.push(AppAction::StartFocusFromTodo {
+                todo_id: todo.id.clone(),
+            });
+        }
     }
 
     let ctx_menu_id = egui::Id::new("twinstudy_todo_row_context_menu");
@@ -537,10 +575,14 @@ fn render_todo_row(
         );
     }
 
-    // Quiet subtitle row (e.g. "25 分钟 · 专业课" or "自由正计时")
+    // Quiet subtitle row (e.g. "已专注 25/45 分钟 · 专业课" or "自由正计时")
     let sub_text = format_todo_subtitle(todo);
     let sub_pos = Pos2::new(text_left, inner.bottom() - 14.0);
-    ui.painter().text(
+    let sub_clip = Rect::from_min_max(
+        Pos2::new(text_left, inner.top()),
+        Pos2::new(text_right_edge.max(text_left + 1.0), inner.bottom() + 2.0),
+    );
+    ui.painter().with_clip_rect(sub_clip).text(
         sub_pos,
         Align2::LEFT_TOP,
         sub_text,
@@ -609,16 +651,20 @@ fn render_todo_row(
 
                             if menu_action_item(
                                 ui,
-                                "开始专注",
-                                VectorIcon::Play,
+                                if is_active_plan { "返回专注" } else { "开始专注" },
+                                if is_active_plan { VectorIcon::Clock } else { VectorIcon::Play },
                                 palette.button_bg,
                                 palette,
                             )
                             .clicked()
                             {
-                                actions.push(AppAction::StartFocusFromTodo {
-                                    todo_id: todo.id.clone(),
-                                });
+                                if is_active_plan {
+                                    actions.push(AppAction::SwitchView(AppView::FocusExpanded));
+                                } else {
+                                    actions.push(AppAction::StartFocusFromTodo {
+                                        todo_id: todo.id.clone(),
+                                    });
+                                }
                                 close_menu = true;
                             }
                             if menu_action_item(
@@ -1102,6 +1148,8 @@ mod tests {
             note: if free { "[free]".to_string() } else { String::new() },
             my_completed: false,
             partner_completed: false,
+            my_focused_minutes: 0,
+            partner_focused_minutes: 0,
             created_at: 0.0,
             is_local_only: true,
             prefer_free_mode: free,
@@ -1125,6 +1173,45 @@ mod tests {
         let by_cat = filter_todos(&items, "刷题");
         assert_eq!(by_cat.len(), 1);
         assert_eq!(by_cat[0].id, "3");
+    }
+
+    #[test]
+    fn filter_todos_orders_uncompleted_before_completed() {
+        let mut done1 = sample_todo("1", "英语单词", "英语", false, 25);
+        done1.my_completed = true;
+        let open1 = sample_todo("2", "英语阅读", "英语", true, 0);
+        let mut done2 = sample_todo("3", "英语听力", "英语", false, 30);
+        done2.my_completed = true;
+        let open2 = sample_todo("4", "高数习题", "专业课", false, 45);
+        let items = vec![done1, open1, done2, open2];
+
+        let all_ids: Vec<&str> = filter_todos(&items, "").iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(all_ids, vec!["2", "4", "1", "3"]);
+
+        let eng_ids: Vec<&str> = filter_todos(&items, "英语").iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(eng_ids, vec!["2", "1", "3"]);
+    }
+
+    #[test]
+    fn format_todo_subtitle_shows_focused_minutes_progress() {
+        let mut pomo = sample_todo("1", "高数", "专业课", false, 45);
+        assert_eq!(format_todo_subtitle(&pomo), "45 分钟 · 专业课");
+        pomo.my_focused_minutes = 25;
+        assert_eq!(format_todo_subtitle(&pomo), "已专注 25/45 分钟 · 专业课");
+
+        let mut pomo_other = sample_todo("2", "复盘", "其他", false, 30);
+        pomo_other.my_focused_minutes = 10;
+        assert_eq!(format_todo_subtitle(&pomo_other), "已专注 10/30 分钟");
+
+        let mut free = sample_todo("3", "泛读", "阅读", true, 0);
+        assert_eq!(format_todo_subtitle(&free), "自由正计时 · 阅读");
+        free.my_focused_minutes = 12;
+        assert_eq!(format_todo_subtitle(&free), "自由正计时 · 已专注 12 分钟 · 阅读");
+
+        let mut free_other = sample_todo("4", "自习", "其他", true, 0);
+        assert_eq!(format_todo_subtitle(&free_other), "自由正计时");
+        free_other.my_focused_minutes = 8;
+        assert_eq!(format_todo_subtitle(&free_other), "自由正计时 · 已专注 8 分钟");
     }
 
     #[test]

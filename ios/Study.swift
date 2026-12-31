@@ -9,6 +9,7 @@ struct Profile: Decodable {
 struct Session: Decodable {
     let id, subject, status, mode: String
     let planned_minutes, elapsed_seconds: Int
+    let plan_id: String?
 }
 struct Member: Decodable {
     let profile: Profile
@@ -30,6 +31,7 @@ struct Plan: Identifiable, Decodable {
     let target_minutes: Int
     let timer_mode: String?
     let my_completed, partner_completed: Bool
+    let my_focused_minutes, partner_focused_minutes: Int?
     var isFree: Bool { timer_mode == "free" }
 }
 struct Agenda: Decodable {

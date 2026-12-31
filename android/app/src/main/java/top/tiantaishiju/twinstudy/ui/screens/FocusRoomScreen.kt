@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -14,8 +15,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -43,9 +46,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,6 +61,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -104,6 +111,7 @@ import top.tiantaishiju.twinstudy.data.FocusHistoryDay
 import top.tiantaishiju.twinstudy.data.FocusHistoryResponse
 import top.tiantaishiju.twinstudy.data.FocusSession
 import top.tiantaishiju.twinstudy.data.FocusStateResponse
+import top.tiantaishiju.twinstudy.data.LinkedPlanSummary
 import top.tiantaishiju.twinstudy.data.PartnerSlotSummary
 import top.tiantaishiju.twinstudy.data.PlanTask
 import top.tiantaishiju.twinstudy.data.PlansResponse
@@ -224,7 +232,10 @@ fun FocusRoomScreen(
         onAbandonFocus = { scope.launch { repository.abandonFocusSession() } },
         onRetryPendingFinish = { note -> scope.launch { repository.finishFocusSession(note) } },
         onSkipBreak = { repository.skipActiveBreak() },
-        onDismissFinishSummary = { repository.dismissFinishSummary() }
+        onDismissFinishSummary = { repository.dismissFinishSummary() },
+        onConsumePomodoroPreset = { version -> repository.consumePendingPomodoroPreset(version) },
+        onCheckInLinkedPlan = { planId -> scope.launch { repository.togglePlanById(planId, targetCompleted = true) } },
+        onShowSnackbar = { msg -> repository.showSnackbar(msg) }
     )
 }
 
@@ -248,13 +259,18 @@ fun FocusRoomContent(
     onAbandonFocus: () -> Unit = {},
     onRetryPendingFinish: (note: String) -> Unit = {},
     onSkipBreak: () -> Unit = {},
-    onDismissFinishSummary: () -> Unit = {}
+    onDismissFinishSummary: () -> Unit = {},
+    onConsumePomodoroPreset: (Int) -> Unit = {},
+    onCheckInLinkedPlan: (String) -> Unit = {},
+    onShowSnackbar: (String) -> Unit = {}
 ) {
     var selectedMode by rememberSaveable { mutableStateOf("pomodoro") }
     var plannedMinutes by rememberSaveable { mutableIntStateOf(25) }
     var subject by rememberSaveable { mutableStateOf("高数") }
     var selectedPlanId by rememberSaveable { mutableStateOf<String?>(null) }
     var showAbandonDialog by remember { mutableStateOf(false) }
+    var showEarlyFinishDialog by remember { mutableStateOf(false) }
+    var showInlineSubjectPicker by remember { mutableStateOf(false) }
     var ringPulseTrigger by remember { mutableIntStateOf(0) }
 
     val focusState = uiState.focusState
@@ -264,20 +280,29 @@ fun FocusRoomContent(
     val liveElapsed = uiState.liveElapsedSeconds
     var focusNote by rememberSaveable(active?.id) { mutableStateOf("") }
 
-    LaunchedEffect(uiState.lastCompletedPomodoroSubject, uiState.lastCompletedPomodoroMinutes) {
-        val lastSubj = uiState.lastCompletedPomodoroSubject?.trim().orEmpty()
-        val lastMins = uiState.lastCompletedPomodoroMinutes
-        if (lastSubj.isNotEmpty() && lastMins != null && lastMins in 1..240) {
-            subject = lastSubj.take(40)
-            plannedMinutes = lastMins
-            selectedMode = "pomodoro"
+    // One-shot consumption of post-pomodoro preset so tab revisits never clobber
+    // a newly linked plan or user-selected mode.
+    LaunchedEffect(uiState.pendingPomodoroPresetVersion) {
+        val version = uiState.pendingPomodoroPresetVersion
+        if (version > 0) {
+            if (initialPlanId == null) {
+                val lastSubj = uiState.lastCompletedPomodoroSubject?.trim().orEmpty()
+                val lastMins = uiState.lastCompletedPomodoroMinutes
+                if (lastSubj.isNotEmpty() && lastMins != null && lastMins in 1..240) {
+                    subject = lastSubj.take(40)
+                    plannedMinutes = lastMins
+                    selectedMode = "pomodoro"
+                }
+            }
+            onConsumePomodoroPreset(version)
         }
     }
 
     val isPaired = uiState.overview?.couple != null
     val couple = uiState.overview?.couple
     val fontScale = LocalConfiguration.current.fontScale
-    val ringDiameter = if (fontScale >= 1.25f) 212.dp else 224.dp
+    val readyRingDiameter = if (fontScale >= 1.25f) 180.dp else 184.dp
+    val ringDiameter = if (fontScale >= 1.25f) 208.dp else 220.dp
 
     val uncompletedPlans = remember(uiState.plans) {
         val list = mutableListOf<PlanTask>()
@@ -366,16 +391,31 @@ fun FocusRoomContent(
                     partnerActive = partnerActive,
                     myActive = active,
                     currentSubject = subject,
-                    onFollowPartner = { partnerSubject ->
+                    currentMode = selectedMode,
+                    currentPlannedMinutes = plannedMinutes,
+                    onFollowPartner = { partnerSession ->
                         haptics.perform(TwinHapticEvent.TAP_LIGHT)
-                        val trimmedPartner = partnerSubject.trim().take(40)
-                        if (trimmedPartner.isNotEmpty() && subject.trim() != trimmedPartner) {
+                        val trimmedPartner = partnerSession.subject.trim().take(40)
+                        if (trimmedPartner.isNotEmpty()) {
                             subject = trimmedPartner
-                            val linked = uncompletedPlans.firstOrNull { it.id == selectedPlanId }
-                            if (linked != null && linked.title.take(40) != trimmedPartner) {
+                        }
+                        val targetMode = if (partnerSession.isPomodoro) "pomodoro" else "free"
+                        selectedMode = targetMode
+                        if (targetMode == "pomodoro" && partnerSession.plannedMinutes in 1..240) {
+                            plannedMinutes = partnerSession.plannedMinutes
+                        }
+                        val linked = uncompletedPlans.firstOrNull { it.id == selectedPlanId }
+                        if (linked != null) {
+                            val sameTitle = linked.title.take(40) == trimmedPartner
+                            val sameMode = (linked.isFreeTimer && targetMode == "free") ||
+                                (!linked.isFreeTimer && targetMode == "pomodoro")
+                            if (!sameTitle || !sameMode) {
                                 selectedPlanId = null
                             }
                         }
+                        showInlineSubjectPicker = false
+                        val modeLabel = if (targetMode == "pomodoro") "番茄 ${plannedMinutes}m" else "自由计时"
+                        onShowSnackbar("已同步「${subject.ifBlank { trimmedPartner }} · $modeLabel」，点击开始专注与 Ta 同频 ✨")
                     }
                 )
             }
@@ -403,7 +443,10 @@ fun FocusRoomContent(
                     activeBreak != null -> FocusCardMode.ACTIVE_BREAK
                     else -> FocusCardMode.READY
                 }
-                TwinCard(modifier = Modifier.animateContentSize(TwinMotion.standard())) {
+                TwinCard(
+                    modifier = Modifier.animateContentSize(TwinMotion.standard()),
+                    contentPadding = PaddingValues(14.dp)
+                ) {
                     AnimatedContent(
                         targetState = cardMode,
                         transitionSpec = {
@@ -486,7 +529,7 @@ fun FocusRoomContent(
                                 val linkedPlan = uncompletedPlans.firstOrNull { it.id == selectedPlanId }
 
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Mode tabs
+                                // 1. Mode toggle pills
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -519,8 +562,149 @@ fun FocusRoomContent(
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
+                                // 2. Compact Linked Plan / Subject bar
+                                if (linkedPlan != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = TwinColors.AmberContainer,
+                                        border = BorderStroke(1.dp, TwinColors.AmberStarlight.copy(alpha = 0.28f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "📌 ${linkedPlan.title}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TwinColors.AmberStarlight,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = TwinColors.SurfaceCard.copy(alpha = 0.85f)
+                                            ) {
+                                                Text(
+                                                    text = if (linkedPlan.isFreeTimer) "自由计时" else "${linkedPlan.targetMinutes}m",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 10.sp,
+                                                        fontFeatureSettings = "tnum"
+                                                    ),
+                                                    color = TwinColors.AmberStarlight,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                                    selectedPlanId = null
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "取消关联计划",
+                                                    tint = TwinColors.AmberStarlight,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = TwinColors.SurfaceMuted,
+                                        border = BorderStroke(1.dp, TwinColors.BorderSubtle),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                                showInlineSubjectPicker = !showInlineSubjectPicker
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "📖 ${subject.trim().ifBlank { "选择或输入科目" }}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TwinColors.InkPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = if (showInlineSubjectPicker) "收起" else "切换",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TwinColors.SagePrimary,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                                Icon(
+                                                    imageVector = if (showInlineSubjectPicker) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = "切换科目",
+                                                    tint = TwinColors.SagePrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = showInlineSubjectPicker,
+                                        enter = fadeIn() + expandVertically(),
+                                        exit = fadeOut() + shrinkVertically()
+                                    ) {
+                                        Column(modifier = Modifier.padding(top = 8.dp)) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                TwinConstants.FOCUS_SUBJECT_PRESETS.forEach { preset ->
+                                                    val picked = subject == preset
+                                                    FilterChip(
+                                                        selected = picked,
+                                                        onClick = {
+                                                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                                            subject = preset
+                                                            selectedPlanId = null
+                                                            showInlineSubjectPicker = false
+                                                        },
+                                                        label = { Text(preset, maxLines = 1, softWrap = false) },
+                                                        colors = FilterChipDefaults.filterChipColors(
+                                                            selectedContainerColor = TwinColors.SageContainer,
+                                                            selectedLabelColor = TwinColors.SagePrimary
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // 3. Focus Ring Canvas (compact above-the-fold sizing)
                                 val previewClock = if (selectedMode == "pomodoro") {
                                     TimerMath.formatClock(plannedMinutes * 60)
                                 } else {
@@ -535,18 +719,18 @@ fun FocusRoomContent(
                                         isRunning = false,
                                         isPaused = false,
                                         clockText = previewClock,
-                                        subtitleText = if (selectedMode == "pomodoro") "番茄倒计时 · 准备就绪" else "正计时 · 准备就绪",
-                                        diameter = ringDiameter,
+                                        subtitleText = if (selectedMode == "pomodoro") "番茄倒计时" else "自由正计时",
+                                        diameter = readyRingDiameter,
                                         pulseTrigger = ringPulseTrigger
                                     )
                                 }
 
                                 if (selectedMode == "pomodoro") {
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         (TwinConstants.POMODORO_PRESETS + plannedMinutes).distinct().sorted().forEach { mins ->
                                             val picked = plannedMinutes == mins
@@ -566,9 +750,9 @@ fun FocusRoomContent(
                                         }
                                     }
                                     if (uiState.pomodoroCycleCount > 0) {
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "今日已完成 ${uiState.pomodoroCycleCount}/4 轮番茄 · 满 4 轮享 15 分钟长休",
+                                            text = "今日已完成 ${uiState.pomodoroCycleCount}/4 轮 · 满 4 轮享 15 分钟长休",
                                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                             color = TwinColors.AmberStarlight,
                                             textAlign = TextAlign.Center,
@@ -577,24 +761,44 @@ fun FocusRoomContent(
                                     }
                                 }
 
+                                // 4. Primary CTA IMMEDIATELY below ring/duration chips (above the fold!)
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = TwinColors.SageContainer.copy(alpha = 0.5f),
+                                TwinPrimaryButton(
+                                    text = if (uiState.isFocusBusy) "正在进入自习室…" else "开始专注",
+                                    loading = uiState.isFocusBusy,
+                                    enabled = subject.trim().isNotEmpty(),
+                                    onClick = {
+                                        haptics.perform(TwinHapticEvent.FOCUS_START)
+                                        ringPulseTrigger += 1
+                                        showInlineSubjectPicker = false
+                                        onStartFocus(
+                                            subject.trim(),
+                                            selectedMode,
+                                            if (selectedMode == "pomodoro") plannedMinutes else 0,
+                                            selectedPlanId
+                                        )
+                                    },
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = if (isPaired) {
-                                            "🌱 1 分钟 = 1 个人星光（满 25/45/60m 享额外奖励）；与 Ta 同时专注，重叠时长同步入共同星光池 + 首学 +20✨"
-                                        } else {
-                                            "🌱 个人专注独立计分 · 1 分钟 = 1 个人星光，满 25/45/60m 享额外奖励"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TwinColors.SagePrimary,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
+                                )
 
+                                // 5. Concise starlight rule caption
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = if (isPaired) {
+                                        "✨ 1 分钟=1 个人星光 · 满 25/45/60m 享加成 · 同频入共同池"
+                                    } else {
+                                        "✨ 1 分钟=1 个人星光 · 满 25/45/60m 享 +5/+10/+15 奖励"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TwinColors.InkSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                HorizontalDivider(thickness = 1.dp, color = TwinColors.BorderSubtle.copy(alpha = 0.7f))
+
+                                // 6. Subject presets / Custom Subject / Uncompleted Today's Plans
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(text = "专注科目", style = MaterialTheme.typography.labelMedium)
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -641,41 +845,6 @@ fun FocusRoomContent(
                                 if (uncompletedPlans.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Text(text = "关联今日未完成计划（选填）", style = MaterialTheme.typography.labelMedium)
-                                    if (linkedPlan != null) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = TwinColors.AmberContainer,
-                                            border = BorderStroke(1.dp, TwinColors.AmberStarlight.copy(alpha = 0.25f))
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .clickable {
-                                                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
-                                                        selectedPlanId = null
-                                                    }
-                                                    .padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "已关联：${linkedPlan.title}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = TwinColors.AmberStarlight,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "取消关联计划",
-                                                    tint = TwinColors.AmberStarlight,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Row(
                                         modifier = Modifier
@@ -685,6 +854,16 @@ fun FocusRoomContent(
                                     ) {
                                         uncompletedPlans.forEach { task ->
                                             val picked = selectedPlanId == task.id
+                                            val taskLabel = when {
+                                                task.isFreeTimer && task.myFocusedMinutes > 0 ->
+                                                    "${task.title} · 已学 ${task.myFocusedMinutes}m"
+                                                task.isFreeTimer ->
+                                                    "${task.title} · 自由计时"
+                                                task.myFocusedMinutes > 0 ->
+                                                    "${task.title} · ${task.myFocusedMinutes}/${task.targetMinutes}m"
+                                                else ->
+                                                    "${task.title} · ${task.targetMinutes}m"
+                                            }
                                             FilterChip(
                                                 selected = picked,
                                                 onClick = {
@@ -693,6 +872,7 @@ fun FocusRoomContent(
                                                         selectedPlanId = null
                                                     } else {
                                                         selectPlan(task)
+                                                        showInlineSubjectPicker = false
                                                     }
                                                 },
                                                 label = {
@@ -701,14 +881,10 @@ fun FocusRoomContent(
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
                                                         Text(
-                                                            text = if (task.isFreeTimer) {
-                                                                "${task.title} · 自由计时"
-                                                            } else {
-                                                                "${task.title} · ${task.targetMinutes}m"
-                                                            },
+                                                            text = taskLabel,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.widthIn(max = 180.dp)
+                                                            modifier = Modifier.widthIn(max = 200.dp)
                                                         )
                                                         if (task.isShared) {
                                                             Surface(
@@ -738,24 +914,6 @@ fun FocusRoomContent(
                                         }
                                     }
                                 }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-                                TwinPrimaryButton(
-                                    text = if (uiState.isFocusBusy) "正在进入自习室…" else "开始专注",
-                                    loading = uiState.isFocusBusy,
-                                    enabled = subject.trim().isNotEmpty(),
-                                    onClick = {
-                                        haptics.perform(TwinHapticEvent.FOCUS_START)
-                                        ringPulseTrigger += 1
-                                        onStartFocus(
-                                            subject.trim(),
-                                            selectedMode,
-                                            if (selectedMode == "pomodoro") plannedMinutes else 0,
-                                            selectedPlanId
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
                             }
                             }
 
@@ -798,6 +956,24 @@ fun FocusRoomContent(
                                         maxLines = 1,
                                         softWrap = false
                                     )
+                                    if (!session.planId.isNullOrBlank()) {
+                                        val linkedTitle = planTitleById[session.planId] ?: session.subject
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = TwinColors.AmberContainer,
+                                            border = BorderStroke(1.dp, TwinColors.AmberStarlight.copy(alpha = 0.25f))
+                                        ) {
+                                            Text(
+                                                text = "📌 $linkedTitle",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TwinColors.AmberStarlight,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
                                     if (couple != null) {
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -816,7 +992,7 @@ fun FocusRoomContent(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(14.dp))
 
                                 Box(
                                     modifier = Modifier.fillMaxWidth(),
@@ -837,12 +1013,32 @@ fun FocusRoomContent(
                                     )
                                 }
 
+                                val liveEstimate = TimerMath.estimateLiveStarlight(liveElapsed)
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = if (liveElapsed < 60) "满 1 分钟起计入时长与星光" else "已达最低结算时长",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = if (liveElapsed < 60) {
+                                        "满 1 分钟起计入时长与星光"
+                                    } else {
+                                        "已达最低结算时长 · 预计个人 +${liveEstimate.estimatedPersonalPoints}✨"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = if (liveElapsed < 60) TwinColors.InkSecondary else TwinColors.SagePrimary,
-                                    fontWeight = if (liveElapsed < 60) FontWeight.Normal else FontWeight.Medium,
+                                    fontWeight = if (liveElapsed < 60) FontWeight.Normal else FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                val milestoneHint = when {
+                                    liveElapsed < 60 -> "坚持满 25m 享 +5✨ 长专注奖励"
+                                    liveEstimate.minutesToNextMilestone != null && liveEstimate.nextMilestoneBonus != null ->
+                                        "再坚持 ${liveEstimate.minutesToNextMilestone}m 享 +${liveEstimate.nextMilestoneBonus}✨ 长专注奖励"
+                                    else -> "🎉 已达成最高 +15✨ 长专注奖励"
+                                }
+                                Text(
+                                    text = milestoneHint,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = TwinColors.AmberStarlight,
+                                    fontWeight = FontWeight.Medium,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -884,8 +1080,13 @@ fun FocusRoomContent(
                                         text = "完成结算",
                                         enabled = !uiState.isFocusBusy,
                                         onClick = {
-                                            haptics.perform(TwinHapticEvent.TAP_LIGHT)
-                                            onFinishFocus(focusNote.trim())
+                                            if (liveElapsed < 60) {
+                                                haptics.perform(TwinHapticEvent.WARNING_REJECT)
+                                                showEarlyFinishDialog = true
+                                            } else {
+                                                haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                                                onFinishFocus(focusNote.trim())
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -993,6 +1194,36 @@ fun FocusRoomContent(
         }
     }
 
+    if (showEarlyFinishDialog && active != null) {
+        AlertDialog(
+            onDismissRequest = { showEarlyFinishDialog = false },
+            containerColor = TwinColors.BgCanvas,
+            title = { Text("专注不足 1 分钟") },
+            text = { Text("当前专注不足 1 分钟，现在结算将不计入时长与星光，确定结束吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        showEarlyFinishDialog = false
+                        onFinishFocus(focusNote.trim())
+                    }
+                ) {
+                    Text("确定结束", color = TwinColors.ErrorRed)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        haptics.perform(TwinHapticEvent.TAP_LIGHT)
+                        showEarlyFinishDialog = false
+                    }
+                ) {
+                    Text("继续专注", color = TwinColors.SagePrimary)
+                }
+            }
+        )
+    }
+
     if (showAbandonDialog) {
         AlertDialog(
             onDismissRequest = { showAbandonDialog = false },
@@ -1026,6 +1257,36 @@ fun FocusRoomContent(
     val finishResult = uiState.lastFinishResult
     if (finishResult != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val matchedPlanFromState = finishResult.session.planId?.let { pid ->
+            (uiState.plans?.sharedTasks.orEmpty() + uiState.plans?.myTasks.orEmpty())
+                .firstOrNull { it.id == pid }
+        }
+        val resolvedLinkedPlan: LinkedPlanSummary? = when {
+            finishResult.linkedPlan != null -> {
+                val liveCompleted = matchedPlanFromState?.myCompleted ?: finishResult.linkedPlan.myCompleted
+                val liveFocused = maxOf(
+                    finishResult.linkedPlan.myFocusedMinutes,
+                    matchedPlanFromState?.myFocusedMinutes ?: 0
+                )
+                finishResult.linkedPlan.copy(
+                    myCompleted = liveCompleted,
+                    myFocusedMinutes = liveFocused
+                )
+            }
+            matchedPlanFromState != null -> LinkedPlanSummary(
+                id = matchedPlanFromState.id,
+                title = matchedPlanFromState.title,
+                scope = matchedPlanFromState.scope,
+                timerMode = matchedPlanFromState.timerMode,
+                targetMinutes = matchedPlanFromState.targetMinutes,
+                myCompleted = matchedPlanFromState.myCompleted,
+                myFocusedMinutes = maxOf(
+                    matchedPlanFromState.myFocusedMinutes,
+                    finishResult.session.elapsedSeconds / 60
+                )
+            )
+            else -> null
+        }
         ModalBottomSheet(
             onDismissRequest = onDismissFinishSummary,
             sheetState = sheetState,
@@ -1034,10 +1295,12 @@ fun FocusRoomContent(
         ) {
             FocusCompletionSummarySheet(
                 result = finishResult,
+                linkedPlan = resolvedLinkedPlan,
                 isPaired = isPaired,
                 couple = couple,
                 activeBreak = activeBreak,
                 haptics = haptics,
+                onCheckInLinkedPlan = onCheckInLinkedPlan,
                 onDismiss = onDismissFinishSummary
             )
         }
@@ -1056,7 +1319,9 @@ private fun PartnerPresenceStrip(
     partnerActive: FocusSession?,
     myActive: FocusSession?,
     currentSubject: String,
-    onFollowPartner: (String) -> Unit
+    currentMode: String,
+    currentPlannedMinutes: Int,
+    onFollowPartner: (FocusSession) -> Unit
 ) {
     val activePartner = partnerActive?.takeIf { isPaired && it.isActive }
 
@@ -1167,11 +1432,13 @@ private fun PartnerPresenceStrip(
             val mins = activePartner.elapsedSeconds / 60
             val modeLabel = if (activePartner.isPomodoro) "番茄 ${activePartner.plannedMinutes}m" else "自由计时"
             val statusSuffix = if (activePartner.isPaused) " · 暂停中" else " · 已专注 $mins 分钟"
-            val alreadySameSubject = currentSubject.trim() == activePartner.subject.trim()
+            val alreadySynced = currentSubject.trim() == activePartner.subject.trim() &&
+                ((activePartner.isPomodoro && currentMode == "pomodoro" && currentPlannedMinutes == activePartner.plannedMinutes) ||
+                    (!activePartner.isPomodoro && currentMode == "free"))
             TwinCard(
                 containerColor = TwinColors.CoralContainer,
                 borderColor = TwinColors.CoralPartner.copy(alpha = 0.25f),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1179,19 +1446,19 @@ private fun PartnerPresenceStrip(
                 ) {
                     TwinAvatar(
                         emoji = partnerAvatar,
-                        size = 34.dp,
+                        size = 32.dp,
                         containerColor = TwinColors.SurfaceCard,
                         ringColor = TwinColors.CoralPartner
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    PulsingDot(color = TwinColors.CoralPartner, size = 8.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
+                    PulsingDot(color = TwinColors.CoralPartner, size = 7.dp)
+                    Spacer(modifier = Modifier.width(7.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "$partnerName 正在自习 · ${activePartner.subject}",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                             color = TwinColors.InkPrimary,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -1204,18 +1471,30 @@ private fun PartnerPresenceStrip(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (alreadySynced) {
+                        Text(
+                            text = "✓ 已同步科目与模式",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TwinColors.SagePrimary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (alreadySameSubject) TwinColors.SageContainer else TwinColors.SurfaceCard,
+                        color = if (alreadySynced) TwinColors.SageContainer else TwinColors.SurfaceCard,
                         border = BorderStroke(1.dp, TwinColors.SagePrimary.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .clickable { onFollowPartner(activePartner.subject) }
+                            .clickable { onFollowPartner(activePartner) }
                     ) {
                         Text(
                             text = "跟 Ta 一起学",
@@ -1224,7 +1503,7 @@ private fun PartnerPresenceStrip(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -1442,10 +1721,12 @@ private fun SessionHistoryRow(
 @Composable
 private fun FocusCompletionSummarySheet(
     result: FinishFocusResult,
+    linkedPlan: LinkedPlanSummary? = null,
     isPaired: Boolean,
     couple: CoupleSummary?,
     activeBreak: PomodoroBreakState? = null,
     haptics: TwinHapticPerformer = NoOpTwinHapticPerformer,
+    onCheckInLinkedPlan: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val mins = result.session.elapsedSeconds / 60
@@ -1453,6 +1734,10 @@ private fun FocusCompletionSummarySheet(
         "「${result.session.subject}」共专注 $mins 分钟"
     } else {
         "「${result.session.subject}」本次专注 ${result.session.elapsedSeconds} 秒（满 1 分钟起计入时长与星光）"
+    }
+
+    val showLinkedPlanCard = remember(result.session.id, linkedPlan?.id) {
+        linkedPlan != null && !linkedPlan.myCompleted
     }
 
     val personalEarned = result.earnedPoints
@@ -1497,6 +1782,7 @@ private fun FocusCompletionSummarySheet(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1726,6 +2012,104 @@ private fun FocusCompletionSummarySheet(
                         value = "${result.myStarlightPoints}✨",
                         label = "当前余额",
                         valueColor = TwinColors.InkPrimary
+                    )
+                }
+            }
+        }
+
+        if (showLinkedPlanCard && linkedPlan != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            val planCheckedIn = linkedPlan.myCompleted
+            TwinCard(
+                containerColor = if (planCheckedIn) TwinColors.SageContainer.copy(alpha = 0.55f) else TwinColors.SurfaceCard,
+                borderColor = if (planCheckedIn) TwinColors.SagePrimary.copy(alpha = 0.35f) else TwinColors.AmberStarlight.copy(alpha = 0.30f),
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "📌 ${linkedPlan.title}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TwinColors.InkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (linkedPlan.isShared) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = TwinColors.CoralContainer
+                        ) {
+                            Text(
+                                text = "共同约定",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                color = TwinColors.CoralPartner,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                val progressLabel = if (linkedPlan.isFreeTimer) {
+                    "自由计时 · 已累计专注 ${linkedPlan.myFocusedMinutes} 分钟"
+                } else {
+                    "已累计专注 ${linkedPlan.myFocusedMinutes}/${linkedPlan.targetMinutes} 分钟"
+                }
+                Text(
+                    text = progressLabel,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = TwinColors.InkSecondary
+                )
+                if (!linkedPlan.isFreeTimer && linkedPlan.targetMinutes > 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val ratio = (linkedPlan.myFocusedMinutes.toFloat() / linkedPlan.targetMinutes.toFloat())
+                        .coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = TwinColors.SagePrimary,
+                        trackColor = TwinColors.SurfaceMuted,
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                if (planCheckedIn) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TwinColors.SageContainer,
+                        border = BorderStroke(1.dp, TwinColors.SagePrimary.copy(alpha = 0.30f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "✓ 已完成今日打卡",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TwinColors.SagePrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                } else {
+                    TwinSecondaryButton(
+                        text = "顺便完成计划打卡 (+5✨)",
+                        borderColor = TwinColors.SagePrimary.copy(alpha = 0.45f),
+                        contentColor = TwinColors.SagePrimary,
+                        onClick = {
+                            haptics.perform(TwinHapticEvent.TASK_CHECK)
+                            onCheckInLinkedPlan(linkedPlan.id)
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

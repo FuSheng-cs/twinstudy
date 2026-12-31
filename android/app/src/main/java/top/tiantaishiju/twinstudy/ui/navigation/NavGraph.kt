@@ -286,8 +286,12 @@ fun TwinStudyRoot(
                             uiState = uiState,
                             repository = repository,
                             onJumpToFocus = { planId ->
-                                if (activeSession?.isActive == true) {
-                                    repository.showSnackbar("已有一轮专注，结束后可带入新计划")
+                                val running = activeSession?.takeIf { it.isActive }
+                                    ?: uiState.overview?.me?.activeFocus?.takeIf { it.isActive }
+                                if (running != null) {
+                                    if (running.planId != planId) {
+                                        repository.showSnackbar("已有一轮专注，结束后可带入新计划")
+                                    }
                                 } else {
                                     pendingPlanId = planId
                                 }

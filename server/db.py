@@ -69,6 +69,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_active_focus_user ON focus_sessions(user_id
     WHERE status IN ('running', 'paused');
 CREATE INDEX IF NOT EXISTS ix_focus_user_end ON focus_sessions(user_id,ended_at);
 CREATE INDEX IF NOT EXISTS ix_focus_user_start ON focus_sessions(user_id,started_at);
+CREATE INDEX IF NOT EXISTS ix_focus_plan_user ON focus_sessions(plan_id, user_id, status);
 CREATE TABLE IF NOT EXISTS focus_segments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL REFERENCES focus_sessions(id) ON DELETE CASCADE,
@@ -195,6 +196,9 @@ def initialize():
             conn.execute(
                 "ALTER TABLE focus_sessions ADD COLUMN shared_points_earned INTEGER NOT NULL DEFAULT 0"
             )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_focus_plan_user ON focus_sessions(plan_id, user_id, status)"
+        )
 
         plan_cols = {row["name"] for row in conn.execute("PRAGMA table_info(plans)")}
         if "timer_mode" not in plan_cols:

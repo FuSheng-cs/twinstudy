@@ -63,27 +63,52 @@ def writable(conn, me, plan_id):
     return plan
 
 
+def focused_minutes(conn, plan_id, user_id) -> int:
+    if not user_id:
+        return 0
+    return int(
+        conn.execute(
+            """SELECT COALESCE(SUM(duration_minutes), 0) FROM focus_sessions
+               WHERE plan_id=? AND user_id=? AND status='completed'""",
+            (plan_id, user_id),
+        ).fetchone()[0]
+    )
+
+
 def task_view(conn, plan, uid, partner_id):
     completed = {r[0] for r in conn.execute(
         "SELECT user_id FROM plan_checkins WHERE plan_id=?", (plan["id"],))}
-    return {**dict(plan), "my_completed": uid in completed, "partner_completed": partner_id in completed}
+    return {
+        **dict(plan),
+        "my_completed": uid in completed,
+        "partner_completed": partner_id in completed,
+        "my_focused_minutes": focused_minutes(conn, plan["id"], uid),
+        "partner_focused_minutes": focused_minutes(conn, plan["id"], partner_id),
+    }
 
 
 def tasks_on(conn, me, other, day):
     pid = other["id"] if other else None
     groups = {"my_tasks": [], "partner_tasks": [], "shared_tasks": []}
     rows = conn.execute(
-        """SELECT p.*, EXISTS(SELECT 1 FROM plan_checkins c WHERE c.plan_id=p.id AND c.user_id=?)
-           AS my_completed, EXISTS(SELECT 1 FROM plan_checkins c WHERE c.plan_id=p.id AND c.user_id=?)
-           AS partner_completed FROM plans p WHERE due_date=? AND
+        """SELECT p.*,
+               EXISTS(SELECT 1 FROM plan_checkins c WHERE c.plan_id=p.id AND c.user_id=?) AS my_completed,
+               EXISTS(SELECT 1 FROM plan_checkins c WHERE c.plan_id=p.id AND c.user_id=?) AS partner_completed,
+               (SELECT COALESCE(SUM(f.duration_minutes), 0) FROM focus_sessions f
+                WHERE f.plan_id=p.id AND f.user_id=? AND f.status='completed') AS my_focused_minutes,
+               (SELECT COALESCE(SUM(f.duration_minutes), 0) FROM focus_sessions f
+                WHERE f.plan_id=p.id AND f.user_id=? AND f.status='completed') AS partner_focused_minutes
+           FROM plans p WHERE due_date=? AND
            ((scope='personal' AND creator_id=?) OR (couple_id=? AND
            (scope='shared' OR creator_id=?))) ORDER BY created_at,id""",
-        (me["id"], pid, day.isoformat(), me["id"], me["couple_id"], pid),
+        (me["id"], pid, me["id"], pid, day.isoformat(), me["id"], me["couple_id"], pid),
     )
     for row in rows:
         task = dict(row)
         task["my_completed"] = bool(task["my_completed"])
         task["partner_completed"] = bool(task["partner_completed"])
+        task["my_focused_minutes"] = int(task["my_focused_minutes"])
+        task["partner_focused_minutes"] = int(task["partner_focused_minutes"])
         key = "shared_tasks" if task["scope"] == "shared" else (
             "my_tasks" if task["creator_id"] == me["id"] else "partner_tasks")
         groups[key].append(task)

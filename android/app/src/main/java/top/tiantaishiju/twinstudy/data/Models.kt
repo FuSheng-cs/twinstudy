@@ -110,7 +110,9 @@ data class PlanTask(
     val myCompleted: Boolean,
     val partnerCompleted: Boolean,
     val createdAt: Double,
-    val timerMode: String = "pomodoro"
+    val timerMode: String = "pomodoro",
+    val myFocusedMinutes: Int = 0,
+    val partnerFocusedMinutes: Int = 0
 ) {
     val isShared: Boolean get() = scope == "shared"
     val isFreeTimer: Boolean get() = timerMode == "free"
@@ -139,7 +141,9 @@ data class PlanTask(
                 myCompleted = obj.optBoolean("my_completed", false),
                 partnerCompleted = obj.optBoolean("partner_completed", false),
                 createdAt = obj.optDouble("created_at", 0.0),
-                timerMode = resolvedMode
+                timerMode = resolvedMode,
+                myFocusedMinutes = obj.optInt("my_focused_minutes", 0).coerceAtLeast(0),
+                partnerFocusedMinutes = obj.optInt("partner_focused_minutes", 0).coerceAtLeast(0)
             )
         }
     }
@@ -441,6 +445,36 @@ data class FocusHistoryResponse(
     }
 }
 
+data class LinkedPlanSummary(
+    val id: String,
+    val title: String,
+    val scope: String,
+    val timerMode: String,
+    val targetMinutes: Int,
+    val myCompleted: Boolean,
+    val myFocusedMinutes: Int
+) {
+    val isShared: Boolean get() = scope == "shared"
+    val isFreeTimer: Boolean get() = timerMode == "free"
+
+    companion object {
+        fun fromJson(obj: JSONObject): LinkedPlanSummary {
+            val rawMode = obj.optString("timer_mode", "").trim().lowercase()
+            val resolvedMode = if (rawMode == "free") "free" else "pomodoro"
+            val defaultMinutes = if (resolvedMode == "free") 0 else 45
+            return LinkedPlanSummary(
+                id = obj.optString("id", ""),
+                title = obj.optString("title", ""),
+                scope = obj.optString("scope", "personal"),
+                timerMode = resolvedMode,
+                targetMinutes = obj.optInt("target_minutes", defaultMinutes).coerceAtLeast(0),
+                myCompleted = obj.optBoolean("my_completed", false),
+                myFocusedMinutes = obj.optInt("my_focused_minutes", 0).coerceAtLeast(0)
+            )
+        }
+    }
+}
+
 data class FinishFocusResult(
     val session: FocusSession,
     val earnedPoints: Int,
@@ -458,7 +492,8 @@ data class FinishFocusResult(
     val coStudyPoints: Int = 0,
     val sharedPointsEarned: Int = coStudyPoints + coStudyBonus,
     val myStarlightPoints: Int = 0,
-    val sharedStarlightPoints: Int = starlightPoints
+    val sharedStarlightPoints: Int = starlightPoints,
+    val linkedPlan: LinkedPlanSummary? = null
 ) {
     companion object {
         fun fromJson(obj: JSONObject): FinishFocusResult {
@@ -476,6 +511,9 @@ data class FinishFocusResult(
             } else {
                 obj.optInt("starlight_points", 0)
             }
+            val parsedLinkedPlan = obj.optJSONObject("linked_plan")
+                ?.let { LinkedPlanSummary.fromJson(it) }
+                ?.takeIf { it.id.isNotBlank() }
             return FinishFocusResult(
                 session = FocusSession.fromJson(obj.optJSONObject("session") ?: JSONObject()),
                 earnedPoints = obj.optInt("earned_points", 0),
@@ -492,7 +530,8 @@ data class FinishFocusResult(
                 coStudyPoints = coPts,
                 sharedPointsEarned = sharedDelta,
                 myStarlightPoints = obj.optInt("my_starlight_points", 0),
-                sharedStarlightPoints = sharedBal
+                sharedStarlightPoints = sharedBal,
+                linkedPlan = parsedLinkedPlan
             )
         }
     }
@@ -725,7 +764,7 @@ object PlanFiltering {
         plans.sharedTasks.forEach { dedupShared[it.id] = it }
         val sharedIds = dedupShared.keys
 
-        return when (filter) {
+        val raw = when (filter) {
             PlanFilter.ALL -> {
                 val combined = LinkedHashMap<String, PlanTask>()
                 plans.sharedTasks.forEach { combined[it.id] = it }
@@ -745,6 +784,17 @@ object PlanFiltering {
                 plans.partnerTasks
             }
         }
+
+        val isCompleted: (PlanTask) -> Boolean = if (filter == PlanFilter.PARTNER) {
+            { it.partnerCompleted }
+        } else {
+            { it.myCompleted }
+        }
+
+        return raw.sortedWith(
+            compareBy<PlanTask> { if (isCompleted(it)) 1 else 0 }
+                .thenBy { it.createdAt }
+        )
     }
 }
 
@@ -813,6 +863,34 @@ object TimerMath {
             "%02d:%02d:%02d".format(hours, minutes, seconds)
         } else {
             "%02d:%02d".format(minutes, seconds)
+        }
+    }
+
+    data class LiveStarlightEstimate(
+        val elapsedMinutes: Int,
+        val estimatedPersonalPoints: Int,
+        val currentBonus: Int,
+        val nextMilestoneMinutes: Int?,
+        val minutesToNextMilestone: Int?,
+        val nextMilestoneBonus: Int?
+    )
+
+    fun focusDurationBonus(minutes: Int): Int = when {
+        minutes >= 60 -> 15
+        minutes >= 45 -> 10
+        minutes >= 25 -> 5
+        else -> 0
+    }
+
+    fun estimateLiveStarlight(elapsedSeconds: Int): LiveStarlightEstimate {
+        val mins = max(0, elapsedSeconds) / 60
+        val bonus = focusDurationBonus(mins)
+        val personal = if (mins > 0) mins + bonus else 0
+        return when {
+            mins < 25 -> LiveStarlightEstimate(mins, personal, bonus, 25, 25 - mins, 5)
+            mins < 45 -> LiveStarlightEstimate(mins, personal, bonus, 45, 45 - mins, 10)
+            mins < 60 -> LiveStarlightEstimate(mins, personal, bonus, 60, 60 - mins, 15)
+            else -> LiveStarlightEstimate(mins, personal, bonus, null, null, null)
         }
     }
 }

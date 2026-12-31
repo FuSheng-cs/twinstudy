@@ -584,5 +584,129 @@ class ModelsParsingTest {
 
         assertEquals("pomodoro", plans.myTasks[3].timerMode)
         assertFalse(plans.myTasks[3].isFreeTimer)
+        assertEquals(0, plans.myTasks[3].myFocusedMinutes)
+        assertEquals(0, plans.myTasks[3].partnerFocusedMinutes)
+    }
+
+    @Test
+    fun parsePlanFocusedMinutesAndFinishLinkedPlan() {
+        val plans = PlansResponse.fromJson(
+            JSONObject(
+                """
+                {
+                  "date": "2026-12-31",
+                  "my_tasks": [
+                    {
+                      "id": "p_pomo", "couple_id": null, "creator_id": "u_1", "scope": "personal",
+                      "title": "高数刷题", "category": "专业课", "target_minutes": 45, "timer_mode": "pomodoro",
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": false, "created_at": 100.0,
+                      "my_focused_minutes": 25, "partner_focused_minutes": 0
+                    },
+                    {
+                      "id": "p_legacy", "couple_id": null, "creator_id": "u_1", "scope": "personal",
+                      "title": "旧版接口无专注分钟", "category": "阅读", "target_minutes": 30,
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": false, "created_at": 101.0
+                    }
+                  ],
+                  "partner_tasks": [
+                    {
+                      "id": "p_partner", "couple_id": "c_1", "creator_id": "u_2", "scope": "personal",
+                      "title": "英语精读", "category": "英语", "target_minutes": 60, "timer_mode": "pomodoro",
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": false, "created_at": 102.0,
+                      "my_focused_minutes": 0, "partner_focused_minutes": 40
+                    }
+                  ],
+                  "shared_tasks": [
+                    {
+                      "id": "p_shared", "couple_id": "c_1", "creator_id": "u_1", "scope": "shared",
+                      "title": "共同背单词", "category": "英语", "target_minutes": 0, "timer_mode": "free",
+                      "due_date": "2026-12-31", "note": "", "my_completed": false,
+                      "partner_completed": true, "created_at": 103.0,
+                      "my_focused_minutes": 18, "partner_focused_minutes": 32
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(25, plans.myTasks[0].myFocusedMinutes)
+        assertEquals(0, plans.myTasks[0].partnerFocusedMinutes)
+        assertEquals(0, plans.myTasks[1].myFocusedMinutes)
+        assertEquals(40, plans.partnerTasks[0].partnerFocusedMinutes)
+        assertEquals(18, plans.sharedTasks[0].myFocusedMinutes)
+        assertEquals(32, plans.sharedTasks[0].partnerFocusedMinutes)
+        assertTrue(plans.sharedTasks[0].isFreeTimer)
+
+        val finishWithPlan = FinishFocusResult.fromJson(
+            JSONObject(
+                """
+                {
+                  "session": {
+                    "id": "f_plan", "user_id": "u_1", "plan_id": "p_shared",
+                    "subject": "共同背单词", "mode": "free", "planned_minutes": 0,
+                    "status": "completed", "elapsed_seconds": 1080, "earned_points": 18
+                  },
+                  "earned_points": 18,
+                  "co_study_bonus": 0,
+                  "starlight_points": 100,
+                  "tree_level": 1,
+                  "tree_stage_name": "嫩芽萌动",
+                  "linked_plan": {
+                    "id": "p_shared",
+                    "title": "共同背单词",
+                    "scope": "shared",
+                    "timer_mode": "free",
+                    "target_minutes": 0,
+                    "my_completed": false,
+                    "my_focused_minutes": 36
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        assertNotNull(finishWithPlan.linkedPlan)
+        assertEquals("p_shared", finishWithPlan.linkedPlan!!.id)
+        assertEquals("共同背单词", finishWithPlan.linkedPlan!!.title)
+        assertTrue(finishWithPlan.linkedPlan!!.isShared)
+        assertTrue(finishWithPlan.linkedPlan!!.isFreeTimer)
+        assertEquals(0, finishWithPlan.linkedPlan!!.targetMinutes)
+        assertFalse(finishWithPlan.linkedPlan!!.myCompleted)
+        assertEquals(36, finishWithPlan.linkedPlan!!.myFocusedMinutes)
+
+        val finishNullPlan = FinishFocusResult.fromJson(
+            JSONObject(
+                """
+                {
+                  "session": { "id": "f_null", "user_id": "u_1", "subject": "高数", "mode": "pomodoro", "planned_minutes": 25, "status": "completed", "elapsed_seconds": 1500, "earned_points": 30 },
+                  "earned_points": 30,
+                  "co_study_bonus": 0,
+                  "starlight_points": 100,
+                  "tree_level": 1,
+                  "tree_stage_name": "嫩芽萌动",
+                  "linked_plan": null
+                }
+                """.trimIndent()
+            )
+        )
+        assertNull(finishNullPlan.linkedPlan)
+
+        val finishLegacyNoPlanKey = FinishFocusResult.fromJson(
+            JSONObject(
+                """
+                {
+                  "session": { "id": "f_legacy", "user_id": "u_1", "subject": "高数", "mode": "pomodoro", "planned_minutes": 25, "status": "completed", "elapsed_seconds": 1500, "earned_points": 30 },
+                  "earned_points": 30,
+                  "co_study_bonus": 0,
+                  "starlight_points": 100,
+                  "tree_level": 1,
+                  "tree_stage_name": "嫩芽萌动"
+                }
+                """.trimIndent()
+            )
+        )
+        assertNull(finishLegacyNoPlanKey.linkedPlan)
     }
 }

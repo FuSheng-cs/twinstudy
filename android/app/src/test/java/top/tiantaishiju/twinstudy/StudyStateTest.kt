@@ -12,6 +12,7 @@ import top.tiantaishiju.twinstudy.data.CoupleSummary
 import top.tiantaishiju.twinstudy.data.FinishFocusResult
 import top.tiantaishiju.twinstudy.data.FocusSession
 import top.tiantaishiju.twinstudy.data.FocusStateResponse
+import top.tiantaishiju.twinstudy.data.LinkedPlanSummary
 import top.tiantaishiju.twinstudy.data.NudgeDeduplicator
 import top.tiantaishiju.twinstudy.data.NudgeItem
 import top.tiantaishiju.twinstudy.data.NudgesResponse
@@ -27,6 +28,7 @@ import top.tiantaishiju.twinstudy.data.RewardCoupon
 import top.tiantaishiju.twinstudy.data.RewardFilter
 import top.tiantaishiju.twinstudy.data.RewardPoolFilter
 import top.tiantaishiju.twinstudy.data.RewardsResponse
+import top.tiantaishiju.twinstudy.data.TimerMath
 import top.tiantaishiju.twinstudy.data.TreeSyncSnapshot
 import top.tiantaishiju.twinstudy.data.TreeVisualCue
 import top.tiantaishiju.twinstudy.data.TwinFeedbackEngine
@@ -523,5 +525,145 @@ class StudyStateTest {
         assertNull(loggedOut.activeBreak)
         assertEquals(0, loggedOut.breakRemainingSeconds)
         assertEquals(0, loggedOut.pomodoroCycleCount)
+        assertEquals(0, loggedOut.pendingPomodoroPresetVersion)
+    }
+
+    @Test
+    fun planFilteringOrdersUncompletedFirstPreservingCreationOrder() {
+        val myDoneEarly = PlanTask("m_done_1", null, "u_me", "personal", "早打卡", "英语", 25, "2026-12-31", "", myCompleted = true, partnerCompleted = false, createdAt = 1.0)
+        val myTodoEarly = PlanTask("m_todo_1", null, "u_me", "personal", "未完成1", "高数", 45, "2026-12-31", "", myCompleted = false, partnerCompleted = false, createdAt = 2.0)
+        val sharedDone = PlanTask("s_done", "c_1", "u_me", "shared", "共同已完成", "专业课", 60, "2026-12-31", "", myCompleted = true, partnerCompleted = false, createdAt = 3.0)
+        val myTodoLate = PlanTask("m_todo_2", null, "u_me", "personal", "未完成2", "刷题", 30, "2026-12-31", "", myCompleted = false, partnerCompleted = false, createdAt = 4.0)
+        val sharedTodo = PlanTask("s_todo", "c_1", "u_partner", "shared", "共同未完成", "阅读", 0, "2026-12-31", "", myCompleted = false, partnerCompleted = true, createdAt = 5.0, timerMode = "free")
+        val partnerDoneEarly = PlanTask("p_done", "c_1", "u_partner", "personal", "伴侣已完成", "英语", 30, "2026-12-31", "", myCompleted = false, partnerCompleted = true, createdAt = 1.5)
+        val partnerTodoEarly = PlanTask("p_todo_1", "c_1", "u_partner", "personal", "伴侣未完成1", "刷题", 45, "2026-12-31", "", myCompleted = false, partnerCompleted = false, createdAt = 2.5)
+        val partnerTodoLate = PlanTask("p_todo_2", "c_1", "u_partner", "personal", "伴侣未完成2", "阅读", 20, "2026-12-31", "", myCompleted = false, partnerCompleted = false, createdAt = 6.0)
+
+        val response = PlansResponse(
+            date = "2026-12-31",
+            myTasks = listOf(myDoneEarly, myTodoEarly, myTodoLate),
+            partnerTasks = listOf(partnerDoneEarly, partnerTodoEarly, partnerTodoLate),
+            sharedTasks = listOf(sharedDone, sharedTodo)
+        )
+
+        // MINE: uncompleted first in creation order (m_todo_1, m_todo_2, s_todo), then completed in creation order (m_done_1, s_done)
+        assertEquals(
+            listOf("m_todo_1", "m_todo_2", "s_todo", "m_done_1", "s_done"),
+            PlanFiltering.filterTasks(response, "u_me", PlanFilter.MINE).map { it.id }
+        )
+
+        // SHARED: s_todo before s_done
+        assertEquals(
+            listOf("s_todo", "s_done"),
+            PlanFiltering.filterTasks(response, "u_me", PlanFilter.SHARED).map { it.id }
+        )
+
+        // PARTNER: uses partnerCompleted (p_todo_1, p_todo_2 before p_done)
+        assertEquals(
+            listOf("p_todo_1", "p_todo_2", "p_done"),
+            PlanFiltering.filterTasks(response, "u_me", PlanFilter.PARTNER).map { it.id }
+        )
+
+        // ALL: uses myCompleted -> all myCompleted==false in creation order, then myCompleted==true in creation order
+        assertEquals(
+            listOf("p_done", "m_todo_1", "p_todo_1", "m_todo_2", "s_todo", "p_todo_2", "m_done_1", "s_done"),
+            PlanFiltering.filterTasks(response, "u_me", PlanFilter.ALL).map { it.id }
+        )
+    }
+
+    @Test
+    fun optimisticPlanToggleUpdatesAndRollsBackPlansAndLinkedSummary() {
+        val myTask = PlanTask("p_1", null, "u_me", "personal", "背单词", "英语", 25, "2026-12-31", "", myCompleted = false, partnerCompleted = false, createdAt = 1.0)
+        val sharedTask = PlanTask("p_2", "c_1", "u_me", "shared", "共同高数", "专业课", 45, "2026-12-31", "", myCompleted = false, partnerCompleted = true, createdAt = 2.0)
+        val session = FocusSession("f_1", "u_me", "c_1", "p_2", "共同高数", "pomodoro", 45, "completed", 1.0, 1.0, 2700, 2700, 2.0, 55, "")
+        val finish = FinishFocusResult(
+            session = session, earnedPoints = 55, coStudyBonus = 0, starlightPoints = 200,
+            treeLevel = 1, treeStageName = "嫩芽萌动",
+            linkedPlan = LinkedPlanSummary("p_2", "共同高数", "shared", "pomodoro", 45, myCompleted = false, myFocusedMinutes = 45)
+        )
+        val initial = AppUiState(
+            isAuthenticated = true,
+            plans = PlansResponse("2026-12-31", listOf(myTask), emptyList(), listOf(sharedTask)),
+            lastFinishResult = finish
+        )
+
+        // Optimistic toggle p_2 to completed -> updates sharedTasks AND lastFinishResult.linkedPlan, leaves p_1 & partnerCompleted untouched
+        val toggled = AppStateReducer.withPlanMyCompleted(initial, "p_2", myCompleted = true)
+        assertTrue(toggled.plans!!.sharedTasks.first().myCompleted)
+        assertTrue(toggled.plans!!.sharedTasks.first().partnerCompleted)
+        assertFalse(toggled.plans!!.myTasks.first().myCompleted)
+        assertTrue(toggled.lastFinishResult!!.linkedPlan!!.myCompleted)
+
+        // Rollback on API error restores false cleanly
+        val rolledBack = AppStateReducer.withPlanMyCompleted(toggled, "p_2", myCompleted = false)
+        assertFalse(rolledBack.plans!!.sharedTasks.first().myCompleted)
+        assertTrue(rolledBack.plans!!.sharedTasks.first().partnerCompleted)
+        assertFalse(rolledBack.lastFinishResult!!.linkedPlan!!.myCompleted)
+    }
+
+    @Test
+    fun oneShotPomodoroPresetConsumesCleanlyWithoutRevisitOverwrite() {
+        val base = AppUiState(isAuthenticated = true)
+        assertEquals(0, base.pendingPomodoroPresetVersion)
+
+        val nowMs = 1_700_000_000_000L
+        val br1 = PomodoroBreakState("b_1", 300, nowMs + 300_000L, false, 1, "英语", 45)
+        val started = AppStateReducer.onBreakStarted(base, br1, nextCycleCount = 1, nowEpochMs = nowMs)
+        assertEquals(1, started.pendingPomodoroPresetVersion)
+        assertEquals("英语", started.lastCompletedPomodoroSubject)
+        assertEquals(45, started.lastCompletedPomodoroMinutes)
+
+        // Stale version token does NOT consume newer version
+        val wrongVersion = AppStateReducer.consumePendingPomodoroPreset(started, version = 99)
+        assertEquals(1, wrongVersion.pendingPomodoroPresetVersion)
+
+        // Matching version consumes once -> resets to 0 so tab revisits never overwrite
+        val consumed = AppStateReducer.consumePendingPomodoroPreset(started, version = 1)
+        assertEquals(0, consumed.pendingPomodoroPresetVersion)
+        // Consuming again is idempotent
+        assertEquals(0, AppStateReducer.consumePendingPomodoroPreset(consumed, version = 1).pendingPomodoroPresetVersion)
+
+        // A second natural pomodoro break increments again to 1
+        val br2 = PomodoroBreakState("b_2", 300, nowMs + 600_000L, false, 2, "高数", 60)
+        val started2 = AppStateReducer.onBreakStarted(consumed, br2, nextCycleCount = 2, nowEpochMs = nowMs)
+        assertEquals(1, started2.pendingPomodoroPresetVersion)
+        assertEquals("高数", started2.lastCompletedPomodoroSubject)
+        assertEquals(60, started2.lastCompletedPomodoroMinutes)
+
+        // 401 also clears pendingPomodoroPresetVersion
+        assertEquals(0, AppStateReducer.onUnauthorized(started2).pendingPomodoroPresetVersion)
+    }
+
+    @Test
+    fun liveStarlightEstimateMatchesBackendMilestones() {
+        val underOneMin = TimerMath.estimateLiveStarlight(45)
+        assertEquals(0, underOneMin.elapsedMinutes)
+        assertEquals(0, underOneMin.estimatedPersonalPoints)
+        assertEquals(25, underOneMin.nextMilestoneMinutes)
+        assertEquals(5, underOneMin.nextMilestoneBonus)
+
+        val tenMin = TimerMath.estimateLiveStarlight(600)
+        assertEquals(10, tenMin.elapsedMinutes)
+        assertEquals(10, tenMin.estimatedPersonalPoints)
+        assertEquals(15, tenMin.minutesToNextMilestone)
+        assertEquals(5, tenMin.nextMilestoneBonus)
+
+        val twentyFiveMin = TimerMath.estimateLiveStarlight(25 * 60)
+        assertEquals(30, twentyFiveMin.estimatedPersonalPoints)
+        assertEquals(5, twentyFiveMin.currentBonus)
+        assertEquals(20, twentyFiveMin.minutesToNextMilestone)
+        assertEquals(10, twentyFiveMin.nextMilestoneBonus)
+
+        val fortyFiveMin = TimerMath.estimateLiveStarlight(45 * 60)
+        assertEquals(55, fortyFiveMin.estimatedPersonalPoints)
+        assertEquals(10, fortyFiveMin.currentBonus)
+        assertEquals(15, fortyFiveMin.minutesToNextMilestone)
+        assertEquals(15, fortyFiveMin.nextMilestoneBonus)
+
+        val sixtyMin = TimerMath.estimateLiveStarlight(60 * 60)
+        assertEquals(75, sixtyMin.estimatedPersonalPoints)
+        assertEquals(15, sixtyMin.currentBonus)
+        assertNull(sixtyMin.nextMilestoneMinutes)
+        assertNull(sixtyMin.minutesToNextMilestone)
     }
 }

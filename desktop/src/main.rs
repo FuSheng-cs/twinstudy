@@ -18,8 +18,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use twinstudy_desktop::api::{ApiClient, ApiError};
 use twinstudy_desktop::models::{
     AppAction, AppView, AuthSession, BreakState, CreatePlanRequest, DesktopState, DialogState,
-    FocusMode, FocusSessionDto, FocusStateDto, FontStyle, LocalSettings, PendingFocusSettlement,
-    SettlementAction, ThemeId, ToastKind, ToastMessage, TodoItem, UpdatePlanRequest,
+    FocusMode, FocusSessionDto, FocusStateDto, FontStyle, LinkedPlanSummaryDto, LocalSettings,
+    PendingFocusSettlement, SettlementAction, ThemeId, ToastKind, ToastMessage, TodoItem,
+    UpdatePlanRequest,
 };
 use twinstudy_desktop::single_instance::{self, AcquireOutcome, SingleInstanceGuard};
 use twinstudy_desktop::sound::{self, ChimeKind};
@@ -239,6 +240,7 @@ enum NetResult {
         my_starlight_points: i32,
         shared_starlight_points: i32,
         is_natural_pomodoro: bool,
+        linked_plan: Option<LinkedPlanSummaryDto>,
     },
     FocusAbandoned {
         gen: u64,
@@ -1206,9 +1208,16 @@ impl TwinStudyApp {
                     my_starlight_points,
                     shared_starlight_points,
                     is_natural_pomodoro,
+                    linked_plan,
                     ..
                 } => {
                     let state = &mut guard.state;
+                    if let Some(lp) = linked_plan {
+                        if let Some(existing) = state.todos.iter_mut().find(|t| t.id == lp.id) {
+                            existing.my_focused_minutes = lp.my_focused_minutes;
+                            existing.my_completed = lp.my_completed;
+                        }
+                    }
                     if state
                         .pending_settlement
                         .as_ref()
@@ -1552,6 +1561,8 @@ impl TwinStudyApp {
                                 note,
                                 my_completed: false,
                                 partner_completed: false,
+                                my_focused_minutes: 0,
+                                partner_focused_minutes: 0,
                                 created_at: (now_ms as f64) / 1000.0,
                                 is_local_only: true,
                                 prefer_free_mode: ed.is_free_mode,
@@ -1622,12 +1633,17 @@ impl TwinStudyApp {
                     }
                 }
                 AppAction::StartFocusFromTodo { todo_id } => {
-                    if let Some(todo) = guard.state.todos.iter().find(|t| t.id == todo_id).cloned()
+                    if guard.state.active_focus.as_ref().is_some_and(|s| {
+                        s.status.is_active() && s.plan_id.as_deref() == Some(todo_id.as_str())
+                    }) {
+                        guard.state.view = AppView::FocusExpanded;
+                    } else if let Some(todo) =
+                        guard.state.todos.iter().find(|t| t.id == todo_id).cloned()
                     {
                         let subject = todo.focus_subject();
                         let mode = todo.focus_mode();
                         let planned_minutes = todo.focus_planned_minutes();
-                        let plan_id = if todo.is_local_only {
+                        let plan_id = if todo.is_local_only && guard.state.auth.is_some() {
                             None
                         } else {
                             Some(todo.id)
@@ -3373,6 +3389,7 @@ fn execute_net_request(req: NetRequest) -> NetResult {
                     my_starlight_points: dto.my_starlight_points,
                     shared_starlight_points: dto.shared_starlight_points,
                     is_natural_pomodoro,
+                    linked_plan: dto.linked_plan,
                 },
                 Err(e) if e.is_unauthorized() => NetResult::Unauthorized {
                     gen,

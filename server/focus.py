@@ -330,6 +330,25 @@ def settle_co_study_overlap(conn, cid, row, partner_id, now) -> tuple[int, int, 
     return session_co_study_minutes, overlap_points, daily_bonus
 
 
+def linked_plan_summary(conn, me, plan_id):
+    if not plan_id:
+        return None
+    try:
+        plan = plans.writable(conn, me, plan_id)
+    except HTTPException:
+        return None
+    view_data = plans.task_view(conn, plan, me["id"], None)
+    return {
+        "id": view_data["id"],
+        "title": view_data["title"],
+        "scope": view_data["scope"],
+        "timer_mode": view_data["timer_mode"],
+        "target_minutes": view_data["target_minutes"],
+        "my_completed": view_data["my_completed"],
+        "my_focused_minutes": view_data["my_focused_minutes"],
+    }
+
+
 @router.post("/{session_id}/finish")
 def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
     row = owned(conn, me, session_id)
@@ -368,6 +387,7 @@ def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
          data.note if data else "", session_id),
     )
 
+    linked_plan = linked_plan_summary(conn, me, row["plan_id"])
     my_balance = db.user_points(conn, me["id"])
     if not paired:
         return {
@@ -387,6 +407,7 @@ def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
             "leveled_up": False,
             "next_level_points": db.TREE[1][0],
             "total_starlight_earned": 0,
+            "linked_plan": linked_plan,
         }
 
     # Tree growth accumulates both personal output during pairing and shared co-study gains.
@@ -418,6 +439,7 @@ def finish(session_id: str, conn: Conn, me: Me, data: Finish | None = None):
         "leveled_up": growth["tree_level"] > before_level,
         "next_level_points": growth["next_level_points"],
         "total_starlight_earned": total_earned,
+        "linked_plan": linked_plan,
     }
 
 

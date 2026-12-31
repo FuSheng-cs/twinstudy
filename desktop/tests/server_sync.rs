@@ -258,6 +258,17 @@ fn end_to_end_server_sync_lifecycle() {
         .expect("focus_finish should succeed");
     assert_eq!(finished.session.status, FocusStatus::Completed);
     assert_eq!(finished.session.note, "提前结束测试");
+    let linked = finished
+        .linked_plan
+        .as_ref()
+        .expect("linked_plan should be populated for linked session");
+    assert_eq!(linked.id, updated.id);
+    assert_eq!(linked.title, "线代强化练习");
+    assert_eq!(linked.scope, "personal");
+    assert_eq!(linked.timer_mode, "pomodoro");
+    assert_eq!(linked.target_minutes, 45);
+    assert!(!linked.my_completed);
+    assert_eq!(linked.my_focused_minutes, 0);
 
     let state_after_finish = client
         .focus_state(&auth.token)

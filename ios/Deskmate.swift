@@ -147,17 +147,26 @@ struct Desk: View {
             }.disabled(title.isEmpty || title.count > 60)
         }
         if let plans = store.plans {
+            let myTasks = plans.my_tasks.sorted { !$0.my_completed && $1.my_completed }
+            let sharedTasks = plans.shared_tasks.sorted { !$0.my_completed && $1.my_completed }
+            let partnerTasks = plans.partner_tasks.sorted { !$0.partner_completed && $1.partner_completed }
             Section("我的计划") {
-                if plans.my_tasks.isEmpty { Text("还没有个人计划").foregroundStyle(.secondary) }
-                ForEach(plans.my_tasks) { planRow($0, info) }
+                if myTasks.isEmpty { Text("还没有个人计划").foregroundStyle(.secondary) }
+                ForEach(myTasks) { planRow($0, info) }
             }
             if let partner = info.partner {
                 Section("共同计划") {
-                    ForEach(plans.shared_tasks) { planRow($0, info) }
+                    ForEach(sharedTasks) { planRow($0, info) }
                 }
                 Section(partner.profile.display_name + " 的计划") {
-                    ForEach(plans.partner_tasks) { p in
-                        Label(p.title, systemImage: p.partner_completed ? "checkmark.circle.fill" : "circle")
+                    ForEach(partnerTasks) { p in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(p.title, systemImage: p.partner_completed ? "checkmark.circle.fill" : "circle")
+                                .strikethrough(p.partner_completed)
+                            if let focused = p.partner_focused_minutes, focused > 0 {
+                                Text("已专注 \(focused) 分钟").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }
@@ -165,31 +174,77 @@ struct Desk: View {
     }
 
     func planRow(_ p: Plan, _ info: Overview) -> some View {
-        HStack {
+        let focused = p.my_focused_minutes ?? 0
+        let isActivePlan = info.me.active_focus?.plan_id == p.id
+        return HStack(alignment: .center, spacing: 8) {
             Button {
                 store.post("plans/\(p.id)/toggle", ["completed": !p.my_completed])
             } label: {
-                Label(p.title, systemImage: p.my_completed ? "checkmark.circle.fill" : "circle")
-                    .strikethrough(p.my_completed)
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(p.title, systemImage: p.my_completed ? "checkmark.circle.fill" : "circle")
+                        .strikethrough(p.my_completed)
+                    if focused > 0 || p.scope == "shared" {
+                        HStack(spacing: 6) {
+                            if focused > 0 {
+                                Text("已专注 \(focused) 分钟").foregroundStyle(.secondary)
+                            }
+                            if p.scope == "shared" {
+                                Text(p.partner_completed ? "同桌已完成" : "同桌未完成").foregroundStyle(.secondary)
+                            }
+                        }.font(.caption)
+                    }
+                }
             }
             Spacer()
-            if p.scope == "shared" { Text(p.partner_completed ? "同桌已完成" : "同桌未完成").font(.caption) }
-            Button(p.isFree ? "自由计时" : "\(p.target_minutes) 分钟") {
-                store.post("focus/start", [
-                    "subject": String(p.title.prefix(40)),
-                    "mode": p.isFree ? "free" : "pomodoro",
-                    "planned_minutes": p.isFree ? 0 : min(p.target_minutes, 240),
-                    "plan_id": p.id
-                ]) { page = 1 }
-            }.disabled(info.me.active_focus != nil)
+            if isActivePlan {
+                Button("专注中") {
+                    page = 1
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Button(p.isFree ? "自由计时" : "\(p.target_minutes) 分钟") {
+                    store.post("focus/start", [
+                        "subject": String(p.title.prefix(40)),
+                        "mode": p.isFree ? "free" : "pomodoro",
+                        "planned_minutes": p.isFree ? 0 : min(p.target_minutes, 240),
+                        "plan_id": p.id
+                    ]) { page = 1 }
+                }.disabled(info.me.active_focus != nil)
+            }
         }.buttonStyle(.borderless)
+    }
+
+    private func linkedPlan(for session: Session) -> Plan? {
+        guard let planId = session.plan_id, let plans = store.plans else { return nil }
+        return (plans.my_tasks + plans.shared_tasks).first { $0.id == planId }
     }
 
     @ViewBuilder func room(_ info: Overview) -> some View {
         if let s = info.me.active_focus {
             Section {
-                VStack(spacing: 24) {
-                    Text(s.subject).font(.title2.bold())
+                VStack(spacing: 20) {
+                    VStack(spacing: 8) {
+                        Text(s.subject).font(.title2.bold())
+                        if let linked = linkedPlan(for: s) {
+                            Label(
+                                linked.my_completed ? "关联计划 · \(linked.title)（已打卡）" : "关联计划 · \(linked.title)",
+                                systemImage: linked.my_completed ? "checkmark.circle.fill" : "pin"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            if !linked.my_completed {
+                                Button {
+                                    store.post("plans/\(linked.id)/toggle", ["completed": true])
+                                } label: {
+                                    Label("完成计划打卡", systemImage: "checkmark.circle")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
                     TimelineView(.periodic(from: .now, by: 1)) { tick in
                         let delta = s.status == "running" ? max(0, Int(tick.date.timeIntervalSince(store.sampled))) : 0
                         let elapsed = s.elapsed_seconds + delta
@@ -205,7 +260,7 @@ struct Desk: View {
                         }.buttonStyle(.bordered)
                         Button("完成并保存") { store.post("focus/\(s.id)/finish") }.buttonStyle(.borderedProminent)
                     }
-                }.frame(maxWidth: .infinity).padding(.vertical, 38)
+                }.frame(maxWidth: .infinity).padding(.vertical, 32)
             }
         } else {
             Section("开始专注") {

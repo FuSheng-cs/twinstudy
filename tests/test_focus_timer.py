@@ -256,3 +256,125 @@ def test_concurrent_starts_and_finishes(client, api, pair, start, race, clock):
     assert rewards_a["shared_starlight_points"] == 30
     assert rewards_a["my_starlight_points"] == 10
     assert rewards_a["partner_starlight_points"] == 10
+
+
+def test_finish_returns_linked_plan_across_perspectives(api, register, pair, plan, start, clock):
+    # 1. Unpaired perspective: unlinked -> None; linked -> cumulative summary including current session
+    a = register()
+    s_unlinked = start(a, mode="free")
+    clock.advance(5 * 60)
+    res_unlinked = api("POST", f"/focus/{s_unlinked['id']}/finish", a)
+    assert res_unlinked["linked_plan"] is None
+
+    p_solo = plan(a, title="高数真题", scope="personal", timer_mode="pomodoro", target_minutes=45)
+    s1 = start(a, mode="pomodoro", minutes=25, plan_id=p_solo["id"])
+    clock.advance(15 * 60)
+    res1 = api("POST", f"/focus/{s1['id']}/finish", a)
+    assert res1["linked_plan"] == {
+        "id": p_solo["id"],
+        "title": "高数真题",
+        "scope": "personal",
+        "timer_mode": "pomodoro",
+        "target_minutes": 45,
+        "my_completed": False,
+        "my_focused_minutes": 15,
+    }
+
+    # Second session accumulates on top of the first; sub-minute session adds 0
+    s2 = start(a, mode="pomodoro", minutes=25, plan_id=p_solo["id"])
+    clock.advance(10 * 60)
+    res2 = api("POST", f"/focus/{s2['id']}/finish", a)
+    assert res2["linked_plan"]["my_focused_minutes"] == 25
+    assert res2["linked_plan"]["my_completed"] is False
+
+    s_short = start(a, mode="free", plan_id=p_solo["id"])
+    clock.advance(30)
+    res_short = api("POST", f"/focus/{s_short['id']}/finish", a)
+    assert res_short["linked_plan"]["my_focused_minutes"] == 25
+
+    # After check-in, linked_plan reflects my_completed=True
+    api("POST", f"/plans/{p_solo['id']}/toggle", a, {"completed": True})
+    s3 = start(a, mode="free", plan_id=p_solo["id"])
+    clock.advance(5 * 60)
+    res3 = api("POST", f"/focus/{s3['id']}/finish", a)
+    assert res3["linked_plan"]["my_completed"] is True
+    assert res3["linked_plan"]["my_focused_minutes"] == 30
+
+    # 2. Paired perspectives (self & partner)
+    a, b = pair(a)
+    s_paired_unlinked = start(a, mode="free")
+    clock.advance(3 * 60)
+    assert api("POST", f"/focus/{s_paired_unlinked['id']}/finish", a)["linked_plan"] is None
+
+    p_shared = plan(a, title="英语精读", scope="shared", timer_mode="free", target_minutes=0)
+    sa = start(a, mode="free", plan_id=p_shared["id"])
+    clock.advance(20 * 60)
+    res_a = api("POST", f"/focus/{sa['id']}/finish", a)
+    assert res_a["linked_plan"] == {
+        "id": p_shared["id"],
+        "title": "英语精读",
+        "scope": "shared",
+        "timer_mode": "free",
+        "target_minutes": 0,
+        "my_completed": False,
+        "my_focused_minutes": 20,
+    }
+
+    # Partner B sees B's own completion and focused minutes (independent of A)
+    api("POST", f"/plans/{p_shared['id']}/toggle", b, {"completed": True})
+    sb = start(b, mode="free", plan_id=p_shared["id"])
+    clock.advance(12 * 60)
+    res_b = api("POST", f"/focus/{sb['id']}/finish", b)
+    assert res_b["linked_plan"] == {
+        "id": p_shared["id"],
+        "title": "英语精读",
+        "scope": "shared",
+        "timer_mode": "free",
+        "target_minutes": 0,
+        "my_completed": True,
+        "my_focused_minutes": 12,
+    }
+
+    # Mid-session edit reflects latest plan metadata on finish
+    sa2 = start(a, mode="free", plan_id=p_shared["id"])
+    api("PATCH", f"/plans/{p_shared['id']}", b, {"title": "英语精读·二轮"})
+    clock.advance(6 * 60)
+    res_a2 = api("POST", f"/focus/{sa2['id']}/finish", a)
+    assert res_a2["linked_plan"]["title"] == "英语精读·二轮"
+    assert res_a2["linked_plan"]["my_focused_minutes"] == 26
+    assert res_a2["linked_plan"]["my_completed"] is False
+
+    # 3. Deleted linked plan mid-session -> finish succeeds with linked_plan=None
+    p_del = plan(a, title="临时共享", scope="shared", target_minutes=20)
+    sa_del = start(a, mode="pomodoro", minutes=20, plan_id=p_del["id"])
+    api("DELETE", f"/plans/{p_del['id']}", b)
+    clock.advance(5 * 60)
+    res_del = api("POST", f"/focus/{sa_del['id']}/finish", a)
+    assert res_del["earned_points"] == 5
+    assert res_del["linked_plan"] is None
+
+    # 4. Unbound mid-session:
+    #    - A focusing on shared plan -> unwritable after unbind -> linked_plan=None
+    #    - B focusing on B's personal plan -> still writable after unbind -> linked_plan populated
+    p_b_personal = plan(b, title="B独享计划", scope="personal", timer_mode="pomodoro", target_minutes=30)
+    sa_shared_mid = start(a, mode="free", plan_id=p_shared["id"])
+    sb_personal_mid = start(b, mode="pomodoro", minutes=30, plan_id=p_b_personal["id"])
+    api("POST", "/couple/unbind", a)
+    clock.advance(8 * 60)
+
+    res_a_unbound = api("POST", f"/focus/{sa_shared_mid['id']}/finish", a)
+    assert res_a_unbound["earned_points"] == 8
+    assert res_a_unbound["linked_plan"] is None
+
+    res_b_unbound = api("POST", f"/focus/{sb_personal_mid['id']}/finish", b)
+    assert res_b_unbound["earned_points"] == 8
+    assert res_b_unbound["linked_plan"] == {
+        "id": p_b_personal["id"],
+        "title": "B独享计划",
+        "scope": "personal",
+        "timer_mode": "pomodoro",
+        "target_minutes": 30,
+        "my_completed": False,
+        "my_focused_minutes": 8,
+    }
+    assert api("GET", "/plans", b)["my_tasks"][0]["my_focused_minutes"] == 8

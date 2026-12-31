@@ -264,6 +264,10 @@ pub struct TodoItem {
     #[serde(default)]
     pub partner_completed: bool,
     #[serde(default)]
+    pub my_focused_minutes: i32,
+    #[serde(default)]
+    pub partner_focused_minutes: i32,
+    #[serde(default)]
     pub created_at: f64,
     #[serde(default)]
     pub is_local_only: bool,
@@ -486,6 +490,23 @@ pub struct FocusStateDto {
     pub partner_today_minutes: i32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedPlanSummaryDto {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "default_scope")]
+    pub scope: String,
+    #[serde(default = "default_timer_mode")]
+    pub timer_mode: String,
+    #[serde(default)]
+    pub target_minutes: i32,
+    #[serde(default)]
+    pub my_completed: bool,
+    #[serde(default)]
+    pub my_focused_minutes: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FinishFocusDto {
     pub session: FocusSessionDto,
@@ -519,6 +540,8 @@ pub struct FinishFocusDto {
     pub next_level_points: i32,
     #[serde(default)]
     pub total_starlight_earned: i32,
+    #[serde(default)]
+    pub linked_plan: Option<LinkedPlanSummaryDto>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

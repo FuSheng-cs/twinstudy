@@ -179,9 +179,13 @@ impl ApiClient {
             }
         }
         merged.sort_by(|a, b| {
-            a.created_at
-                .partial_cmp(&b.created_at)
-                .unwrap_or(std::cmp::Ordering::Equal)
+            a.my_completed
+                .cmp(&b.my_completed)
+                .then_with(|| {
+                    a.created_at
+                        .partial_cmp(&b.created_at)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
                 .then_with(|| a.id.cmp(&b.id))
         });
         merged
@@ -415,6 +419,8 @@ mod tests {
             note: note.to_string(),
             my_completed: false,
             partner_completed: false,
+            my_focused_minutes: 0,
+            partner_focused_minutes: 0,
             created_at,
             is_local_only: false,
             prefer_free_mode: false,
@@ -434,5 +440,93 @@ mod tests {
         assert_eq!(ids, vec!["t1", "t3", "t2"]);
         assert!(merged[0].prefer_free_mode);
         assert!(!merged[1].prefer_free_mode);
+    }
+
+    #[test]
+    fn merge_visible_plans_sorts_uncompleted_before_completed() {
+        let item = |id: &str, created_at: f64, completed: bool| TodoItem {
+            id: id.to_string(),
+            couple_id: None,
+            creator_id: "u1".to_string(),
+            scope: "personal".to_string(),
+            title: id.to_string(),
+            category: "专业课".to_string(),
+            target_minutes: 45,
+            due_date: "2026-12-06".to_string(),
+            note: String::new(),
+            my_completed: completed,
+            partner_completed: false,
+            my_focused_minutes: 15,
+            partner_focused_minutes: 0,
+            created_at,
+            is_local_only: false,
+            prefer_free_mode: false,
+            timer_mode: "pomodoro".to_string(),
+        };
+        let resp = PlansResponseDto {
+            date: "2026-12-06".to_string(),
+            my_tasks: vec![
+                item("done_early", 1.0, true),
+                item("todo_late", 30.0, false),
+                item("done_tie_b", 5.0, true),
+            ],
+            partner_tasks: vec![],
+            shared_tasks: vec![
+                item("todo_early", 10.0, false),
+                item("done_tie_a", 5.0, true),
+            ],
+        };
+        let merged = ApiClient::merge_visible_plans(resp);
+        let ids: Vec<&str> = merged.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "todo_early",
+                "todo_late",
+                "done_early",
+                "done_tie_a",
+                "done_tie_b"
+            ]
+        );
+    }
+
+    #[test]
+    fn v26_dto_deserialization_is_backward_compatible() {
+        // Legacy TodoItem payload without focused minutes fields defaults to 0
+        let legacy_todo: TodoItem = serde_json::from_str(
+            r#"{"id":"p1","title":"旧计划","target_minutes":25,"my_completed":false}"#,
+        )
+        .expect("legacy todo should deserialize");
+        assert_eq!(legacy_todo.my_focused_minutes, 0);
+        assert_eq!(legacy_todo.partner_focused_minutes, 0);
+
+        // v2.6.0 TodoItem payload with focused minutes
+        let v26_todo: TodoItem = serde_json::from_str(
+            r#"{"id":"p2","title":"新计划","target_minutes":45,"my_focused_minutes":25,"partner_focused_minutes":10}"#,
+        )
+        .expect("v26 todo should deserialize");
+        assert_eq!(v26_todo.my_focused_minutes, 25);
+        assert_eq!(v26_todo.partner_focused_minutes, 10);
+
+        // Legacy FinishFocusDto without linked_plan defaults to None
+        let legacy_finish: FinishFocusDto = serde_json::from_str(
+            r#"{"session":{"id":"s1","subject":"高数","mode":"pomodoro","status":"completed"}}"#,
+        )
+        .expect("legacy finish dto should deserialize");
+        assert!(legacy_finish.linked_plan.is_none());
+
+        // v2.6.0 FinishFocusDto with linked_plan
+        let v26_finish: FinishFocusDto = serde_json::from_str(
+            r#"{"session":{"id":"s2","subject":"高数","mode":"pomodoro","status":"completed"},"linked_plan":{"id":"p2","title":"新计划","scope":"personal","timer_mode":"pomodoro","target_minutes":45,"my_completed":false,"my_focused_minutes":30}}"#,
+        )
+        .expect("v26 finish dto should deserialize");
+        let lp = v26_finish.linked_plan.expect("linked_plan should be Some");
+        assert_eq!(lp.id, "p2");
+        assert_eq!(lp.title, "新计划");
+        assert_eq!(lp.scope, "personal");
+        assert_eq!(lp.timer_mode, "pomodoro");
+        assert_eq!(lp.target_minutes, 45);
+        assert!(!lp.my_completed);
+        assert_eq!(lp.my_focused_minutes, 30);
     }
 }
